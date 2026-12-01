@@ -58,12 +58,21 @@ export async function initSyncTables(): Promise<void> {
   }
 }
 
-async function activeDevice(companyId: string, input: unknown): Promise<string> {
-  if (typeof input !== 'string' || !input.trim()) throw new Error('SYNC_DEVICE_REQUIRED')
-  const result = await query('SELECT revoked_at FROM registered_sync_devices WHERE company_id=$1 AND id=$2', [companyId, input])
+async function activeDevice(companyId: string, input: unknown, webUserId?: string): Promise<string> {
+  if (typeof input !== 'string' || !input.trim()) {
+    if (webUserId) return `web:${webUserId}`
+    throw new Error('SYNC_DEVICE_REQUIRED')
+  }
+  const trimmed = input.trim()
+  // Web browser client generates local IDs prefixed with 'dev_' or 'web:'
+  if (webUserId && (trimmed.startsWith('dev_') || trimmed.startsWith('web:'))) {
+    return `web:${webUserId}`
+  }
+  const result = await query('SELECT revoked_at FROM registered_sync_devices WHERE company_id=$1 AND id=$2', [companyId, trimmed])
   if (!result.rowCount) throw new Error('SYNC_DEVICE_NOT_REGISTERED')
   if (result.rows[0].revoked_at) throw new Error('SYNC_DEVICE_REVOKED')
-  return input
+  await query('UPDATE registered_sync_devices SET last_seen_at=NOW() WHERE company_id=$1 AND id=$2', [companyId, trimmed]).catch(() => {})
+  return trimmed
 }
 const isAdmin = (req: Request) => ['admin', 'super_admin', 'owner'].includes(req.auth?.roleKey || '')
 
@@ -131,8 +140,8 @@ syncRouter.post('/devices/:id/revoke', async (req, res) => {
 
 syncRouter.post('/pull', async (req, res) => {
   try {
-    const { companyId } = requireSyncIdentity(req)
-    const deviceId = await activeDevice(companyId, req.body?.deviceId)
+    const { companyId, userId } = requireSyncIdentity(req)
+    const deviceId = await activeDevice(companyId, req.body?.deviceId, userId)
     const afterCursor = Number(req.body?.afterCursor ?? 0)
     const pageSize = Math.min(Number(req.body?.pageSize ?? 100), MAX_SYNC_PAGE)
     if (!Number.isSafeInteger(afterCursor) || afterCursor < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1) return void res.status(400).json({ error: 'SYNC_CURSOR_INVALID' })
@@ -156,7 +165,7 @@ syncRouter.post('/push', async (req: Request, res: Response) => {
   let client
   try {
     const { companyId, userId } = requireSyncIdentity(req)
-    const deviceId = await activeDevice(companyId, req.body?.deviceId)
+    const deviceId = await activeDevice(companyId, req.body?.deviceId, userId)
     const operations = req.body?.operations
     if (!Array.isArray(operations) || !operations.length || operations.length > MAX_SYNC_BATCH) return void res.status(400).json({ error: 'SYNC_BATCH_INVALID' })
     client = await getClient(); await client.query('BEGIN'); await client.query("SET LOCAL b2b.sync_capture = 'off'")

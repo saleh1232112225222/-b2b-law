@@ -13,11 +13,22 @@ describe('hardened sync policy', () => {
     expect(() => getSyncEntityAdapter('subscriptions')).toThrow('SYNC_ENTITY_NOT_ALLOWED')
   })
 
-  it('rejects unknown fields and oversized payloads', () => {
+  it('rejects unknown fields and oversized payloads while stripping SQLite-only export columns like task_type', () => {
     const adapter = getSyncEntityAdapter('clients')
     expect(() => validateSyncPayload(adapter, { id: '1', injected_column: true })).toThrow('SYNC_FIELD_NOT_ALLOWED')
     expect(() => validateSyncPayload(adapter, { created_by: 'server-only-column' })).toThrow('SYNC_FIELD_NOT_ALLOWED')
     expect(() => validateSyncPayload(adapter, { name: 'x'.repeat(600_000) })).toThrow('SYNC_PAYLOAD_TOO_LARGE')
+
+    const tasksAdapter = getSyncEntityAdapter('tasks_v2')
+    const sanitized = validateSyncPayload(tasksAdapter, {
+      id: 'task-1',
+      title: 'اعتراض',
+      task_type: 'objection',
+      source_type: 'judgment',
+      source_id: 'jud-1'
+    })
+    expect(sanitized).toEqual({ id: 'task-1', title: 'اعتراض' })
+    expect('task_type' in sanitized).toBe(false)
   })
 
   it('never updates or deletes append-only financial entities', () => {

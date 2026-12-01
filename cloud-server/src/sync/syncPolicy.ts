@@ -12,6 +12,7 @@ export interface SyncEntityAdapter {
   primaryKey: string
   tenantColumn: string
   allowedFields: ReadonlySet<string>
+  desktopExportFields: ReadonlySet<string>
   binding: PlatformTableBinding
   immutableFields: ReadonlySet<string>
   appendOnly: boolean
@@ -41,6 +42,7 @@ export function getSyncEntityAdapter(entityType: unknown): SyncEntityAdapter {
     primaryKey: binding.primaryKey[0],
     tenantColumn: binding.tenantScope.column,
     allowedFields: new Set(binding.allowedImportColumns.filter(field => desktopBinding.allowedExportColumns.includes(field))),
+    desktopExportFields: new Set(desktopBinding.allowedExportColumns),
     binding,
     immutableFields: new Set(contract.immutableColumns),
     appendOnly: contract.isAppendOnly
@@ -50,10 +52,18 @@ export function getSyncEntityAdapter(entityType: unknown): SyncEntityAdapter {
 export function validateSyncPayload(adapter: SyncEntityAdapter, payload: unknown): Record<string, unknown> {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('SYNC_PAYLOAD_INVALID')
   if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_SYNC_PAYLOAD_BYTES) throw new Error('SYNC_PAYLOAD_TOO_LARGE')
-  for (const field of Object.keys(payload)) {
-    if (!adapter.allowedFields.has(field)) throw new Error(`SYNC_FIELD_NOT_ALLOWED:${field}`)
+  const sanitized: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(payload as Record<string, unknown>)) {
+    if (adapter.allowedFields.has(field)) {
+      sanitized[field] = value
+    } else if (adapter.desktopExportFields.has(field)) {
+      // Legitimate SQLite-only export column (e.g. tasks_v2.task_type, finances.updated_at) not present in PG import schema; omit safely.
+      continue
+    } else {
+      throw new Error(`SYNC_FIELD_NOT_ALLOWED:${field}`)
+    }
   }
-  return payload as Record<string, unknown>
+  return sanitized
 }
 
 export function assertSyncOperationAllowed(adapter: SyncEntityAdapter, operation: unknown): asserts operation is 'create' | 'update' | 'delete' {
