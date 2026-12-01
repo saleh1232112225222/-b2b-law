@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertSyncOperationAllowed, getSyncEntityAdapter, requireSyncIdentity, validateSyncPayload } from '../sync/syncPolicy'
+import { areSyncRecordsSemanticallyEqual, assertSyncOperationAllowed, getSyncEntityAdapter, requireSyncIdentity, validateSyncPayload } from '../sync/syncPolicy'
 
 describe('hardened sync policy', () => {
   it('fails closed without authenticated tenant and user identities', () => {
@@ -24,5 +24,56 @@ describe('hardened sync policy', () => {
     const adapter = getSyncEntityAdapter('accounts')
     expect(() => assertSyncOperationAllowed(adapter, 'update')).toThrow('SYNC_APPEND_ONLY_ENTITY')
     expect(() => assertSyncOperationAllowed(adapter, 'delete')).toThrow('SYNC_APPEND_ONLY_ENTITY')
+  })
+
+  it('recognizes semantically identical records across SQLite/PostgreSQL without false conflicts', () => {
+    const adapter = getSyncEntityAdapter('cases')
+    const localPayload = {
+      id: 'case-1',
+      court: 'أخرى',
+      phase: 'استئناف',
+      status: 'منتهية',
+      circuit: '2',
+      subject: 'المتخصصة',
+      priority: 'منخفضة',
+      case_type: 'ما دون النفس',
+      contract_amount: 5000,
+      is_archived: 0,
+      registration_date: '2026-09-06',
+      notes: '',
+      updated_at: '2026-09-06T10:00:00Z'
+    }
+    const remoteRow = {
+      id: 'case-1',
+      company_id: 'comp-1',
+      court: 'أخرى',
+      phase: 'استئناف',
+      status: 'منتهية',
+      circuit: '2',
+      subject: 'المتخصصة',
+      priority: 'منخفضة',
+      case_type: 'ما دون النفس',
+      contract_amount: '5000.00',
+      is_archived: false,
+      registration_date: new Date('2026-09-06T00:00:00.000Z'),
+      notes: null,
+      updated_at: '2026-12-01T08:00:00Z'
+    }
+    expect(areSyncRecordsSemanticallyEqual(localPayload, remoteRow, adapter)).toBe(true)
+  })
+
+  it('strictly preserves real conflicts when any business field genuinely differs', () => {
+    const adapter = getSyncEntityAdapter('cases')
+    const localPayload = {
+      id: 'case-1',
+      status: 'قيد النظر',
+      contract_amount: 5000
+    }
+    const remoteRow = {
+      id: 'case-1',
+      status: 'منتهية',
+      contract_amount: '5000.00'
+    }
+    expect(areSyncRecordsSemanticallyEqual(localPayload, remoteRow, adapter)).toBe(false)
   })
 })

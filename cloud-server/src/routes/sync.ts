@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express'
 import { createHash, randomUUID } from 'crypto'
 import { authMiddleware, generateSyncToken, revokeToken } from '../middleware/auth'
 import { getClient, query } from '../db/connection'
-import { assertSyncOperationAllowed, getSyncEntityAdapter, MAX_SYNC_BATCH, MAX_SYNC_PAGE, quoteRegisteredIdentifier as q, requireSyncIdentity, validateSyncPayload } from '../sync/syncPolicy'
+import { areSyncRecordsSemanticallyEqual, assertSyncOperationAllowed, getSyncEntityAdapter, MAX_SYNC_BATCH, MAX_SYNC_PAGE, quoteRegisteredIdentifier as q, requireSyncIdentity, validateSyncPayload } from '../sync/syncPolicy'
 import { getSyncChangeCaptureBindings } from '../sync/syncChangeCapture'
 
 export const syncRouter = Router()
@@ -173,9 +173,38 @@ syncRouter.post('/push', async (req: Request, res: Response) => {
       const remoteRevision = rev.rows[0].revision as number
       if (baseRevision !== remoteRevision) {
         const remote = await client.query(`SELECT * FROM ${q(adapter.tableName)} WHERE ${q(adapter.primaryKey)}=$1 AND ${q(adapter.tenantColumn)}=$2`, [entityId, companyId])
-        const conflict = await client.query(`INSERT INTO sync_conflicts(company_id,entity_type,entity_id,local_value,remote_value,local_revision,remote_revision,local_user_id,local_device_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [companyId, adapter.canonicalName, entityId, payload, remote.rows[0] ?? {}, baseRevision, remoteRevision, userId, deviceId])
+        const remoteRow = remote.rows[0] ?? null
+
+        // Check whether the pushed state is already semantically identical to the server state.
+        // Only genuine business-field divergences are recorded as conflicts — never hide real differences.
+        const isAlreadyEquivalent =
+          (operation === 'delete' && !remoteRow) ||
+          (operation !== 'delete' && remoteRow !== null && areSyncRecordsSemanticallyEqual(payload, remoteRow, adapter))
+
+        if (isAlreadyEquivalent) {
+          await client.query(`INSERT INTO sync_operations(company_id,operation_id,device_id,entity_type,entity_id,operation,base_revision,authoritative_revision,content_hash,status,processed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'synced',NOW())`, [companyId, operationId, deviceId, adapter.canonicalName, entityId, operation, baseRevision, remoteRevision, calculateContentHash(payload)])
+          results.push({ operationId, status: 'synced', authoritativeRevision: remoteRevision, converged: true }); continue
+        }
+
+        // Deduplicate unresolved conflict for the same entity instead of stacking duplicate rows
+        const existingConflict = await client.query(
+          `SELECT id FROM sync_conflicts WHERE company_id=$1 AND entity_type=$2 AND entity_id=$3 AND status='unresolved' LIMIT 1`,
+          [companyId, adapter.canonicalName, entityId]
+        )
+        let conflictId: string
+        if (existingConflict.rowCount) {
+          conflictId = existingConflict.rows[0].id
+          await client.query(
+            `UPDATE sync_conflicts SET local_value=$1, remote_value=$2, local_revision=$3, remote_revision=$4, local_user_id=$5, local_device_id=$6, created_at=NOW() WHERE id=$7 AND company_id=$8`,
+            [payload, remoteRow ?? {}, baseRevision, remoteRevision, userId, deviceId, conflictId, companyId]
+          )
+        } else {
+          const conflict = await client.query(`INSERT INTO sync_conflicts(company_id,entity_type,entity_id,local_value,remote_value,local_revision,remote_revision,local_user_id,local_device_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [companyId, adapter.canonicalName, entityId, payload, remoteRow ?? {}, baseRevision, remoteRevision, userId, deviceId])
+          conflictId = conflict.rows[0].id
+        }
+
         await client.query(`INSERT INTO sync_operations(company_id,operation_id,device_id,entity_type,entity_id,operation,base_revision,authoritative_revision,content_hash,status,processed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'conflict',NOW())`, [companyId, operationId, deviceId, adapter.canonicalName, entityId, operation, baseRevision, remoteRevision, calculateContentHash(payload)])
-        results.push({ operationId, status: 'conflict', conflictId: conflict.rows[0].id, authoritativeRevision: remoteRevision }); continue
+        results.push({ operationId, status: 'conflict', conflictId, authoritativeRevision: remoteRevision }); continue
       }
       if (operation === 'delete') {
         const authoritativeRevision = remoteRevision + 1
@@ -223,11 +252,22 @@ syncRouter.get('/conflicts', async (req, res) => {
   catch (e) { res.status(401).json({ error: (e as Error).message }) }
 })
 
+async function resolveConflictActorDevice(companyId: string, userId: string, rawDeviceId: unknown): Promise<string> {
+  if (typeof rawDeviceId === 'string' && UUID.test(rawDeviceId)) {
+    try {
+      return await activeDevice(companyId, rawDeviceId)
+    } catch {
+      // Web browser sessions are not paired desktop devices; fall back to authenticated web actor ID
+    }
+  }
+  return `web:${userId}`
+}
+
 syncRouter.post('/resolve-conflict', async (req, res) => {
   const client = await getClient()
   try {
     const { companyId, userId } = requireSyncIdentity(req)
-    const deviceId = await activeDevice(companyId, req.body?.deviceId)
+    const deviceId = await resolveConflictActorDevice(companyId, userId, req.body?.deviceId)
     const strategy = req.body?.strategy
     if (!['accept_remote', 'accept_local', 'manual_merge'].includes(strategy)) return void res.status(400).json({ error: 'SYNC_RESOLUTION_INVALID' })
     await client.query('BEGIN')
@@ -260,7 +300,7 @@ syncRouter.post('/resolve-all-conflicts', async (req, res) => {
   const client = await getClient()
   try {
     const { companyId, userId } = requireSyncIdentity(req)
-    const deviceId = await activeDevice(companyId, req.body?.deviceId)
+    const deviceId = await resolveConflictActorDevice(companyId, userId, req.body?.deviceId)
     const strategy = req.body?.strategy
     if (!['accept_remote', 'accept_local'].includes(strategy)) return void res.status(400).json({ error: 'SYNC_RESOLUTION_INVALID' })
     await client.query('BEGIN')

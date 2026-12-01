@@ -65,3 +65,92 @@ export function quoteRegisteredIdentifier(identifier: string): string {
   if (!/^[a-z_][a-z0-9_]*$/i.test(identifier)) throw new Error('UNSAFE_REGISTERED_IDENTIFIER')
   return `"${identifier}"`
 }
+
+const SYNC_METADATA_IGNORE_FIELDS = new Set([
+  'created_at',
+  'updated_at',
+  'created_by',
+  'updated_by',
+  'sync_version',
+  'deleted_at',
+  'deleted_by'
+])
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
+const ISO_MIDNIGHT_RE = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/
+
+function normalizeSyncScalar(value: unknown): unknown {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) {
+    const iso = value.toISOString()
+    const m = iso.match(ISO_MIDNIGHT_RE)
+    return m ? m[1] : iso
+  }
+  if (typeof value === 'boolean') return value ? 1 : 0
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return null
+    const midnight = trimmed.match(ISO_MIDNIGHT_RE)
+    if (midnight) return midnight[1]
+    if (trimmed === 'true') return 1
+    if (trimmed === 'false') return 0
+    // Normalize numeric strings (e.g. Postgres NUMERIC '5000.00' vs SQLite REAL 5000)
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed) && !/^0\d+/.test(trimmed)) {
+      const n = Number(trimmed)
+      if (Number.isFinite(n) && String(n) !== 'Infinity') return n
+    }
+    return trimmed
+  }
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return String(value)
+    }
+  }
+  return String(value)
+}
+
+function areSyncFieldValuesEqual(localVal: unknown, remoteVal: unknown): boolean {
+  const a = normalizeSyncScalar(localVal)
+  const b = normalizeSyncScalar(remoteVal)
+  if (a === b) return true
+  if (
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    ((DATE_ONLY_RE.test(a) && b.startsWith(`${a}T`)) ||
+      (DATE_ONLY_RE.test(b) && a.startsWith(`${b}T`)))
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Compares mutable business fields between a pushed local payload and the current remote row.
+ * Returns true ONLY when every compared business field is semantically identical across SQLite/PostgreSQL.
+ * Any genuine difference in any business field returns false so a real conflict is always preserved.
+ */
+export function areSyncRecordsSemanticallyEqual(
+  localPayload: Record<string, unknown>,
+  remoteRow: Record<string, unknown> | null | undefined,
+  adapter: Pick<SyncEntityAdapter, 'primaryKey' | 'tenantColumn' | 'allowedFields' | 'immutableFields'>
+): boolean {
+  if (!remoteRow || typeof remoteRow !== 'object') return false
+  const keysToCompare = Object.keys(localPayload).filter(
+    (key) =>
+      adapter.allowedFields.has(key) &&
+      key !== adapter.primaryKey &&
+      key !== adapter.tenantColumn &&
+      !adapter.immutableFields.has(key) &&
+      !SYNC_METADATA_IGNORE_FIELDS.has(key)
+  )
+  if (keysToCompare.length === 0) return true
+  for (const key of keysToCompare) {
+    if (!areSyncFieldValuesEqual(localPayload[key], remoteRow[key])) {
+      return false
+    }
+  }
+  return true
+}
