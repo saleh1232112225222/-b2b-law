@@ -4,6 +4,7 @@ import { clients, users, defendants } from './core'
 export const cases = pgTable(
   'cases',
   {
+  legacyResponsibleUserId: text('legacy_responsible_user_id'),
     id: uuid('id').defaultRandom().primaryKey(),
     companyId: uuid('company_id').notNull(),
     caseNumber: text('case_number').notNull(),
@@ -75,6 +76,7 @@ export const caseParties = pgTable('case_parties', {
 })
 
 export const sessions = pgTable('sessions', {
+  legacyResponsibleUserId: text('legacy_responsible_user_id'),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   caseId: uuid('case_id')

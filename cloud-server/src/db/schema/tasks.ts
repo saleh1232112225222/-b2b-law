@@ -3,6 +3,7 @@ import { clients, users } from './core'
 import { cases } from './cases'
 
 export const tasksV2 = pgTable('tasks_v2', {
+  legacyResponsibleUserId: text('legacy_responsible_user_id'),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   caseId: uuid('case_id').references(() => cases.id, { onDelete: 'set null' }),

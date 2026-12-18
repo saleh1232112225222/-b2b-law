@@ -1,0 +1,13 @@
+ALTER TABLE public.cases ADD COLUMN IF NOT EXISTS legacy_responsible_user_id text;
+ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS legacy_responsible_user_id text;
+ALTER TABLE public.enforcement_files ADD COLUMN IF NOT EXISTS legacy_owner_user_id text;
+ALTER TABLE public.tasks_v2 ADD COLUMN IF NOT EXISTS legacy_responsible_user_id text;
+ALTER TABLE public.tasks_v2 ADD COLUMN IF NOT EXISTS task_type text;
+ALTER TABLE public.tasks_v2 ADD COLUMN IF NOT EXISTS source_type text;
+ALTER TABLE public.tasks_v2 ADD COLUMN IF NOT EXISTS source_id text;
+ALTER TABLE public.memoranda ADD COLUMN IF NOT EXISTS opponent_name text;
+ALTER TABLE public.memoranda ADD COLUMN IF NOT EXISTS memo_text text;
+ALTER TABLE public.documents_v2 ADD COLUMN IF NOT EXISTS updated_at timestamp with time zone;
+ALTER TABLE public.enforcement_requests ADD COLUMN IF NOT EXISTS updated_at timestamp with time zone;
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS updated_at timestamp with time zone;
+ALTER TABLE public.receivables ADD COLUMN IF NOT EXISTS updated_at timestamp with time zone;

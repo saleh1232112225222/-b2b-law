@@ -3,6 +3,12 @@ import { query, getClient } from '../db/connection'
 import { authMiddleware } from '../middleware/auth'
 import { getCompanyId } from '../middleware/tenant'
 
+function portableOwner(table: string): string | undefined {
+  if (['cases', 'sessions', 'tasks_v2'].includes(table)) return 'responsible_user_id'
+  if (table === 'enforcement_files') return 'owner_user_id'
+  return undefined
+}
+
 class AuditImportConflict extends Error {}
 
 export const systemRouter = Router()
@@ -304,6 +310,13 @@ systemRouter.post(
             ...event, actor_user_id: event.actor_user_id ?? legacy_actor_id ?? null
           }))
         }
+        const owner = portableOwner(table)
+        if (owner) {
+          for (const row of rows) {
+            row[owner] = row[owner] ?? row['legacy_' + owner] ?? null
+            delete row['legacy_' + owner]
+          }
+        }
         const prefix = firstTable ? '    ' : ',\n    '
         res.write(`${prefix}${JSON.stringify(table)}: ${JSON.stringify(rows)}`)
         firstTable = false
@@ -568,7 +581,6 @@ systemRouter.post(
                  DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
                 [companyId, row.key, val]
               )
-              await client.query('RELEASE firm_row')
               await client.query('RELEASE SAVEPOINT firm_row')
               counts[table].imported++
             } catch (err: any) {
@@ -617,7 +629,9 @@ systemRouter.post(
         for (const row of rows) {
           if (hasCompanyId) row.company_id = companyId
           if (table !== 'task_audit_log' && !row.created_at && hasCreatedAt) row.created_at = new Date().toISOString()
-          if (hasUpdatedAt) row.updated_at = new Date().toISOString()
+          if (hasUpdatedAt && (!row.updated_at || !['documents_v2', 'enforcement_requests', 'invoices', 'receivables'].includes(table))) {
+            row.updated_at = new Date().toISOString()
+          }
 
           if (table === 'task_audit_log') {
             if (!colMap.legacy_actor_id) throw new AuditImportConflict('يلزم تطبيق تحديث قاعدة بيانات سجل التدقيق قبل الحقن.')
@@ -626,6 +640,16 @@ systemRouter.post(
             const legacy = actor && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actor)
             row.legacy_actor_id = legacy ? actor : null
             row.actor_user_id = legacy ? null : actor
+          }
+          const owner = portableOwner(table)
+          if (owner && Object.prototype.hasOwnProperty.call(row, owner)) {
+            const id = row[owner]
+            const unresolved = id && !(await getOrLoadIds('users')).has(String(id))
+            row['legacy_' + owner] = unresolved ? String(id) : null
+            if (unresolved) {
+              row[owner] = null
+              warn(table, owner, 'حُفظ المعرّف الأصلي دون إسناد لغياب المستخدم في المكتب')
+            }
           }
           const keys = Object.keys(row).filter((k) => Object.prototype.hasOwnProperty.call(colMap,k))
           for(const k of Object.keys(row)) if(!keys.includes(k) && row[k]!=null) warn(table,k,'حقل غير متاح في جدول الوجهة')

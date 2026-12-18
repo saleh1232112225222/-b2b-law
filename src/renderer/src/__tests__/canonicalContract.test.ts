@@ -568,13 +568,13 @@ describe('Bidirectional Schema Drift & Canonical Contract Verification (Phase R2
     expect(absentFromPg).toEqual([])
     expect(absentFromSqlite).toEqual([])
 
-    // Explicit regression checks for previously exposed non-PostgreSQL columns
+    // Migration 0014 makes three formerly SQLite-only fields portable; keep excluding unmigrated fields.
     const pgContracts = CANONICAL_CONTRACT_REGISTRY
-    expect(pgContracts.documents_v2.pgBinding!.allowedExportColumns).not.toContain('updated_at')
+    expect(pgContracts.documents_v2.pgBinding!.allowedExportColumns).toContain('updated_at')
     expect(pgContracts.finances.pgBinding!.allowedExportColumns).not.toContain('updated_at')
-    expect(pgContracts.memoranda.pgBinding!.allowedExportColumns).not.toContain('memo_text')
+    expect(pgContracts.memoranda.pgBinding!.allowedExportColumns).toContain('memo_text')
     expect(pgContracts.office_budgets.pgBinding!.allowedExportColumns).not.toContain('amount')
-    expect(pgContracts.tasks_v2.pgBinding!.allowedExportColumns).not.toContain('source_id')
+    expect(pgContracts.tasks_v2.pgBinding!.allowedExportColumns).toContain('source_id')
     expect(pgContracts.vouchers.pgBinding!.allowedExportColumns).not.toContain('updated_at')
   })
 

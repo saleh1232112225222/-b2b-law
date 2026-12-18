@@ -3,6 +3,7 @@ import { cases, sessions } from './cases'
 import { tasksV2 } from './tasks'
 
 export const documentsV2 = pgTable('documents_v2', {
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   caseId: uuid('case_id').references(() => cases.id, { onDelete: 'set null' }),

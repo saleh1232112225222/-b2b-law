@@ -47,6 +47,7 @@ export const finances = pgTable('finances', {
 export const invoices = pgTable(
   'invoices',
   {
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
     id: uuid('id').defaultRandom().primaryKey(),
     companyId: uuid('company_id').notNull(),
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
@@ -106,6 +107,7 @@ export const vouchers = pgTable(
 )
 
 export const receivables = pgTable('receivables', {
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   clientId: uuid('client_id')

@@ -159,6 +159,7 @@ CREATE TABLE public.case_parties (
 );
 
 CREATE TABLE public.cases (
+    legacy_responsible_user_id text,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     case_number text NOT NULL,
@@ -499,6 +500,7 @@ CREATE TABLE public.documents (
 );
 
 CREATE TABLE public.documents_v2 (
+    updated_at timestamp with time zone,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     case_id uuid,
@@ -607,6 +609,7 @@ CREATE TABLE public.enforcement_actions (
 );
 
 CREATE TABLE public.enforcement_files (
+    legacy_owner_user_id text,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     execution_file_no text,
@@ -639,6 +642,7 @@ CREATE TABLE public.enforcement_parties (
 );
 
 CREATE TABLE public.enforcement_requests (
+    updated_at timestamp with time zone,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     request_no text NOT NULL,
@@ -779,6 +783,7 @@ CREATE TABLE public.invoice_items (
 );
 
 CREATE TABLE public.invoices (
+    updated_at timestamp with time zone,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     client_id uuid,
@@ -937,6 +942,8 @@ CREATE TABLE public.litigation_service_details (
 );
 
 CREATE TABLE public.memoranda (
+    memo_text text,
+    opponent_name text,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     case_id uuid,
@@ -1151,6 +1158,7 @@ CREATE TABLE public.profit_distributions (
 );
 
 CREATE TABLE public.receivables (
+    updated_at timestamp with time zone,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     client_id uuid NOT NULL,
@@ -1219,6 +1227,7 @@ CREATE TABLE public.session_outcomes (
 );
 
 CREATE TABLE public.sessions (
+    legacy_responsible_user_id text,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     case_id uuid NOT NULL,
@@ -1307,6 +1316,10 @@ CREATE TABLE public.tasks (
 );
 
 CREATE TABLE public.tasks_v2 (
+    source_id text,
+    source_type text,
+    task_type text,
+    legacy_responsible_user_id text,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     case_id uuid,

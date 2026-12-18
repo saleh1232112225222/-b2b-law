@@ -5,6 +5,7 @@ import { users, clients } from './core'
 export const enforcementRequests = pgTable(
   'enforcement_requests',
   {
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
     id: uuid('id').defaultRandom().primaryKey(),
     companyId: uuid('company_id').notNull(),
     requestNo: text('request_no').notNull(),
@@ -32,6 +33,7 @@ export const enforcementRequests = pgTable(
 )
 
 export const enforcementFiles = pgTable('enforcement_files', {
+  legacyOwnerUserId: text('legacy_owner_user_id'),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   executionFileNo: text('execution_file_no'),

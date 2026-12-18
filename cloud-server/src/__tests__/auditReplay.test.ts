@@ -22,7 +22,9 @@ it.skipIf(!process.env.TEST_AUDIT_REPLAY_URL)('imports an audit event once and r
   }
   try {
     await pool.query('INSERT INTO tasks_v2(id,company_id,title) VALUES($1,$2,$3)',[task,office,'fixture'])
-    const first = await submit([event])
+    const firm = [{ key: 'test-one', value: 'first' }, { key: 'test-two', value: 'second' }]
+    const first = await submit([event], 'merge', { firm_data: firm })
+    expect(first.body.counts.firm_data.imported).toBe(2)
     expect(first.code).toBe(200)
     expect(first.body.counts.task_audit_log.imported).toBe(1)
     const replay = await submit([{...event,created_at:'2026-11-01T03:00:00+03:00'}])
@@ -52,6 +54,7 @@ it.skipIf(!process.env.TEST_AUDIT_REPLAY_URL)('imports an audit event once and r
     expect(replayAll.body.unchangedAudit).toBe(93)
     expect(replayAll.body.counts.task_audit_log.imported).toBe(0)
   } finally {
+    await pool.query('DELETE FROM firm_data WHERE company_id=$1',[office])
     await pool.query('DELETE FROM tasks_v2 WHERE id=$1 AND company_id=$2',[task,office])
     await pool.end()
   }

@@ -25,6 +25,8 @@ export async function runExtraMigrations() {
 
   await query(fs.readFileSync(path.join(__dirname, 'migrations', '0013_audit_actor.sql'), 'utf8'))
 
+  await query(fs.readFileSync(path.join(__dirname, 'migrations', '0014_snapshot_parity.sql'), 'utf8'))
+
   const sessionReportsMigration = path.join(__dirname, 'migrations', '0012_session_client_reports.sql')
   if (fs.existsSync(sessionReportsMigration)) {
     await query(fs.readFileSync(sessionReportsMigration, 'utf8'))

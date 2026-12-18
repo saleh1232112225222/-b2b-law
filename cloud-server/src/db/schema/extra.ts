@@ -82,6 +82,8 @@ export const judgmentAmendments = pgTable('judgment_amendments', {
 })
 
 export const memoranda = pgTable('memoranda', {
+  memoText: text('memo_text'),
+  opponentName: text('opponent_name'),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   caseId: uuid('case_id').references(() => cases.id, { onDelete: 'cascade' }),
