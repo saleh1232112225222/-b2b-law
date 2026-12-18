@@ -40,7 +40,7 @@ defineProps<{
 
 const cards = [
   {
-    label: 'إجمالي المهام',
+    label: 'المهام دون المؤرشف والملغى',
     key: 'total',
     icon: 'layers',
     valueClass: 'text-accent',
@@ -54,7 +54,7 @@ const cards = [
     iconColor: 'text-warning'
   },
   {
-    label: 'تم الإنجاز',
+    label: 'المكتملة والمغلقة',
     key: 'completed',
     icon: 'check-circle',
     valueClass: 'text-success',

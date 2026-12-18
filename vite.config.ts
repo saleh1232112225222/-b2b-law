@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -11,18 +12,32 @@ export default defineConfig(({ mode }) => {
     process.env.VITE_BUILD_TARGET === 'capacitor' ||
     process.env.BUILD_FOR_CAPACITOR === 'true'
 
+  const apiBase = (isCapacitorBuild
+    ? process.env.VITE_API_PRODUCTION_URL
+    : process.env.VITE_API_BASE_URL) || 'https://b2b-law-g2qr.onrender.com/api'
+  if (isCapacitorBuild && !apiBase.startsWith('https://')) {
+    throw new Error('Capacitor requires an absolute HTTPS API endpoint')
+  }
+
   return {
     root: resolve('src/renderer'),
     cacheDir: resolve('node_modules/.vite_cache'),
     base: '/',
     build: {
       outDir: isCapacitorBuild ? resolve('dist/capacitor') : resolve('dist/web'),
-      emptyOutDir: false,
+      emptyOutDir: true,
       rollupOptions: {
         output: {
           manualChunks: (id) => {
             const s = String(id || '')
             if (!s.includes('node_modules')) return undefined
+            if (s.includes('lucide-vue-next')) {
+              const letter = s.split('/icons/')[1]?.charAt(0)
+              if (s.endsWith('lucide-vue-next.js') || s.endsWith('/icons/index.js')) return 'icons-registry'
+              if (!letter) return 'icons-core'
+              return letter < 'g' ? 'icons-a-f' : letter < 'p' ? 'icons-g-o' : 'icons-p-z'
+            }
+            if (s.includes('/@vue/')) return 'vue-vendor'
             if (s.includes('vuetify')) return 'vuetify'
             if (s.includes('chart.js') || s.includes('vue-chartjs')) return 'charts'
             if (s.includes('vue-router') || s.includes('/vue/') || s.includes('pinia'))
@@ -40,27 +55,22 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       __IS_WEB__: 'true',
-      __API_BASE_URL__: JSON.stringify(
-        isCapacitorBuild
-          ? process.env.VITE_API_PRODUCTION_URL || 'https://b2b-law-g2qr.onrender.com/api'
-          : process.env.VITE_API_BASE_URL || 'https://b2b-law-g2qr.onrender.com/api'
-      )
+      __APP_VERSION__: JSON.stringify(JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version),
+      __CAPACITOR_BUILD__: JSON.stringify(isCapacitorBuild),
+      __API_BASE_URL__: JSON.stringify(apiBase)
     },
     plugins: [
       vue(),
       vuetify({ autoImport: true }),
       tailwindcss(),
-      // إزالة CSP ديناميكياً لتفادي حظر الاتصال في محاكي الأندرويد
       {
-        name: 'strip-csp-for-capacitor',
+        name: 'production-api-origin',
         transformIndexHtml(html) {
-          if (isCapacitorBuild) {
-            return html.replace(
-              /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
-              '<!-- CSP Stripped for Capacitor -->'
-            )
+          const origin = new URL(apiBase, 'https://app.saleh-lawyer.com').origin
+          if (mode !== 'development' && !origin.startsWith('https://')) {
+            throw new Error('Production API must use HTTPS')
           }
-          return html
+          return html.replace('https://b2b-law-g2qr.onrender.com;', origin + ';')
         }
       }
     ],

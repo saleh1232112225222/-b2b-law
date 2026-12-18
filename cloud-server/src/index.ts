@@ -98,6 +98,7 @@ const allowedOrigins = [
   'https://b2blaw.com',
   'http://localhost:5173',
   'http://localhost:8080',
+  'https://localhost',
   'http://localhost',
   'http://localhost:80',
   'http://127.0.0.1',
@@ -246,10 +247,9 @@ async function initTrackingTables() {
     )
     console.log('[TRACKING] User tracking tables ready')
   } catch (err) {
-    console.error('[TRACKING] Failed to create tracking tables:', err)
+    throw err
   }
 }
-initTrackingTables()
 
 import { dashboardRouter } from './routes/dashboard'
 import { integrationsRouter } from './routes/integrations'
@@ -708,17 +708,27 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 })
 
 import * as fs from 'fs'
-import { runMigrations, query as dbQuery } from './db/connection'
+import { runMigrations, getClient } from './db/connection'
 import { startAfterDatabaseReady } from './startup/startupPolicy'
 
 async function seedSuperAdmin() {
+  const hash = process.env.ADMIN_BOOTSTRAP_HASH
+  const email = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim()
+  if (!hash && !email) return
+  if (!hash || !email || !email.includes('@') || !/^\$2[aby]\$\d{2}\$[./a-zA-Z0-9]{53}$/.test(hash)) {
+    throw new Error('Incomplete administrator bootstrap configuration')
+  }
+  const client = await getClient()
+  const dbQuery = client.query.bind(client)
   try {
+    await dbQuery('BEGIN')
+    await dbQuery("SELECT pg_advisory_xact_lock(hashtext('b2b-admin-bootstrap'))")
     // 1. Ensure the Super Admin company exists
     await dbQuery(
       `INSERT INTO companies (id, name, email, is_verified, trial_expires_at)
-       VALUES ('00000000-0000-0000-0000-000000000000', 'الشركة المالكة للنظام', 'owner@b2blaw.local', TRUE, '2099-12-31 23:59:59+03')
+       VALUES ('00000000-0000-0000-0000-000000000000', 'الشركة المالكة للنظام', $1, TRUE, '2099-12-31 23:59:59+03')
        ON CONFLICT (id) DO NOTHING`,
-      []
+      [email]
     )
 
     // 2. Check if admin user exists in the Super Admin company
@@ -727,35 +737,14 @@ async function seedSuperAdmin() {
       ['admin', '00000000-0000-0000-0000-000000000000']
     )
 
-    const ADMIN_HASH =
-      process.env.ADMIN_BOOTSTRAP_HASH ||
-      '$2a$10$e19OH80qYwzCTfr15mdifO2rng3PsLNIlrx9ubkXTuOKbtj.zZmTS'
-    const ADMIN_EMAIL = 'slaehmap@gmail.com'
-
     if (adminCheck.rows.length === 0) {
       await dbQuery(
-        `INSERT INTO users (id, company_id, username, full_name, password_hash, role_key, is_active, must_change_password, recovery_email, security_question, security_answer_hash, created_at)
-         VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000000', 'admin', 'مدير النظام العام', $1, 'admin', TRUE, FALSE, $2, $3, $4, NOW())`,
-        [
-          ADMIN_HASH,
-          ADMIN_EMAIL,
-          'ماهو رقم جوالك الثاني',
-          '$2a$12$ulTaZWcXW.qO7fI6EMrIiOO79VA1Mmt75S9q70cldhs3VhkBQP.Ta'
-        ]
+        `INSERT INTO users (id, company_id, username, full_name, password_hash, role_key, is_active,
+                            must_change_password, recovery_email, created_at)
+         VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000000', 'admin', 'مدير النظام',
+                 $1, 'admin', TRUE, TRUE, $2, NOW())`,
+        [hash, email]
       )
-      console.log('[SEED] Super Admin user created in owner company')
-    } else {
-      // Sync super admin credentials on restart, ensuring recovery_email is set to owner email while preserving custom question/answer
-      await dbQuery(
-        `UPDATE users 
-         SET recovery_email = $1, 
-             security_question = COALESCE(NULLIF(security_question, ''), $2),
-             is_active = TRUE,
-             is_suspended = FALSE
-         WHERE username = 'admin' AND company_id = '00000000-0000-0000-0000-000000000000'`,
-        [ADMIN_EMAIL, 'ماهو رقم جوالك الثاني']
-      )
-      console.log('[SEED] Super Admin user credentials updated/synchronized')
     }
 
     // 3. Ensure a subscription exists for the owner company
@@ -771,9 +760,12 @@ async function seedSuperAdmin() {
       )
       console.log('[SEED] Lifetime subscription created for owner company')
     }
+    await dbQuery('COMMIT')
   } catch (err) {
-    console.error('[SEED] Failed to seed super admin:', err)
+    await dbQuery('ROLLBACK')
     throw err
+  } finally {
+    client.release()
   }
 }
 
@@ -783,12 +775,16 @@ async function autoMigrate() {
 }
 
 void startAfterDatabaseReady(
-  [autoMigrate, initSyncTables, seedSuperAdmin],
-  () => new Promise<void>((resolve) => app.listen(PORT, '0.0.0.0', () => {
+  [autoMigrate, initTrackingTables, initSyncTables, seedSuperAdmin],
+  () => new Promise<void>((resolve) => app.listen(PORT, process.env.BIND_ADDRESS || '0.0.0.0', () => {
   console.log(`B2B-LAW Cloud Server running on port ${PORT}`)
-  console.log(`Health check: http://0.0.0.0:${PORT}/health`)
+  console.log(`Health check: http://${process.env.BIND_ADDRESS || '0.0.0.0'}:${PORT}/health`)
   console.log('[DB] Startup tasks completed before accepting traffic')
 
+  if (process.env.ENABLE_MARKETING_REPORTS !== 'true') {
+    resolve()
+    return
+  }
   // Marketing report once daily at 7 AM Saudi time
   let lastReportDate = ''
   setInterval(() => {

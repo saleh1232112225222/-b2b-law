@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { buildCanonicalCaseDossier, renderMasterCaseDossierHtml } from '../services/caseDossierService'
 
@@ -27,6 +27,20 @@ describe('Master Case Executive Dossier - Comprehensive End-to-End Verification 
   const judgmentObjectionCaseId = '2ddddddd-1111-4aaa-8aaa-aaaaaaaaaaaa'
   const enforcementCaseId = '2eeeeeee-1111-4aaa-8aaa-aaaaaaaaaaaa'
   const clientId = '1aaaaaaa-1111-4aaa-8aaa-aaaaaaaaaaaa'
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-01T12:00:00Z'))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('excludes past sessions and shows expired objection deadlines', async () => {
+    vi.setSystemTime(new Date('2026-12-18T12:00:00Z'))
+    const rich = await buildCanonicalCaseDossier(companyId, richCaseId, true)
+    expect(rich.executiveHeader.nextSession == null).toBe(true)
+    const expired = await buildCanonicalCaseDossier(companyId, judgmentObjectionCaseId, true)
+    expect(expired.judgmentsAndEnforcement.judgments[0].daysUntilDeadline).toBe(-69)
+  })
 
   beforeAll(async () => {
     // 1. Create all necessary tables

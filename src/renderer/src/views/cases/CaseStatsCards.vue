@@ -25,7 +25,7 @@
         <div
           class="text-caption font-weight-black text-gold opacity-60 mb-2 uppercase tracking-widest"
         >
-          معدل انتهاء القضايا
+          نسبة القضايا ذات النتيجة المسجلة
         </div>
         <div class="d-flex align-center justify-space-between">
           <div class="text-h5 font-weight-black text-white tabular-nums">

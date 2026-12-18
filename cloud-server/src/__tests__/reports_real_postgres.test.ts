@@ -5,7 +5,7 @@ import http from 'http'
 import { generateToken } from '../middleware/auth'
 import { reportsRouter } from '../routes/reports'
 
-describe('Reports Integration Against Real Docker PostgreSQL Database', () => {
+describe.skipIf(!process.env.TEST_POSTGRES_REPORTS_URL)('Reports Integration Against Isolated PostgreSQL', () => {
   let pool: Pool
   let server: http.Server
   let baseUrl: string
@@ -32,7 +32,7 @@ describe('Reports Integration Against Real Docker PostgreSQL Database', () => {
 
   beforeAll(async () => {
     pool = new Pool({
-      connectionString: 'postgresql://b2b_law:b2b_law_pass@127.0.0.1:5433/b2b_law_db'
+      connectionString: process.env.TEST_POSTGRES_REPORTS_URL
     })
 
     // Clean up any leftovers

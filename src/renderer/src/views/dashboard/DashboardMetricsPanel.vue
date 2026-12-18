@@ -1,6 +1,7 @@
 <template>
   <v-card-text class="pa-4 rtl">
-    <v-row dense>
+    <v-alert v-if="metricsError" type="error">{{ metricsError }}</v-alert>
+    <v-row v-else dense>
       <!-- Financial Metrics Card -->
       <v-col cols="12" md="6" class="mb-4">
         <v-card class="glass-panel pa-6 border border-gold border-opacity-10 h-100 rounded-xl">
@@ -87,8 +88,8 @@
 
           <div class="mb-2">
             <div class="d-flex justify-space-between text-body-2 mb-1">
-              <span>معدل إنجاز المهام الكلي:</span>
-              <span class="font-weight-black text-accent">{{ completionRate }}%</span>
+              <span>الإنجاز دون المؤرشف والملغى:</span>
+              <span class="font-weight-black text-accent">{{ tasks.total ? completionRate+'%' : 'لا بيانات' }}</span>
             </div>
             <v-progress-linear
               :model-value="completionRate"
@@ -113,6 +114,7 @@ const financials = ref({
   balance: 0
 })
 
+const metricsError = ref('')
 const tasks = ref({
   total: 0,
   completed: 0,
@@ -130,7 +132,7 @@ const expensePercent = computed(() => {
 })
 
 const completionRate = computed(() => {
-  return tasks.value.total > 0 ? Math.round((tasks.value.completed / tasks.value.total) * 100) : 0
+  return tasks.value.total > 0 ? Math.round((tasks.value.completed / tasks.value.total) * 1000)/10 : 0
 })
 
 const formatCurrency = (val: number) => {
@@ -149,17 +151,16 @@ onMounted(async () => {
       }
     }
 
-    // Fetch task counts
-    const tCount = await (window as any).api.tasks.count({ status: 'all' })
-    const cCount = await (window as any).api.tasks.count({ status: 'completed' })
-    const pCount = await (window as any).api.tasks.count({ status: 'in_progress' })
-
-    tasks.value = {
-      total: tCount || 0,
-      completed: cCount || 0,
-      inProgress: pCount || 0
-    }
+    const base = {}
+    const count = async (status:string):Promise<number> => Number(await (window as any).api.tasks.count({...base,status,is_archived:0}))
+    const [all,cancelled,complete,closed,done,in_progress]=await Promise.all(
+      ['all','cancelled','completed','closed','done','in_progress'].map(count)
+    )
+    const total=all-cancelled
+    const completed=complete+closed+done
+    tasks.value={total,completed,inProgress:in_progress}
   } catch (err) {
+    metricsError.value='تعذر تحميل مؤشرات المكتب. أعد المحاولة بعد التحقق من الاتصال والصلاحيات.'
     console.error('Failed to load dashboard metrics:', err)
   }
 })

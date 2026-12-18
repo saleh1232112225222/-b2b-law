@@ -18,23 +18,37 @@ app.use(createPinia())
 app.use(router)
 app.use(vuetify)
 
-// Auto-recover from chunk preload / dynamic import errors after new deployments
+// A missing deployment chunk may recover once. Never loop on an offline client.
 if (typeof window !== 'undefined') {
-  window.addEventListener('vite:preloadError', () => {
-    console.warn('[Vite] Preload error detected after new deployment, reloading...')
-    window.location.reload()
-  })
-
-  window.addEventListener('error', (event) => {
-    const msg = String(event?.message || '')
-    if (
-      msg.includes('Failed to fetch dynamically imported module') ||
-      msg.includes('Importing a module script failed')
-    ) {
-      if (!sessionStorage.getItem('chunk_reload_done')) {
-        sessionStorage.setItem('chunk_reload_done', '1')
+  const key = 'chunk_reload_at'
+  function recoverChunk(): void {
+    try {
+      const now = Date.now()
+      const last = Number(sessionStorage.getItem(key))
+      if (!last || now - last > 60000) {
+        sessionStorage.setItem(key, String(now))
         window.location.reload()
+        return
       }
+    } catch {
+      // Without persistent state an automatic retry could loop.
+    }
+    if (document.getElementById('load-failure')) return
+    const notice = document.createElement('div')
+    notice.id = 'load-failure'
+    notice.dir = 'rtl'
+    notice.setAttribute('role', 'alert')
+    notice.textContent = 'تعذر تحميل جزء من التطبيق. تحقق من الاتصال ثم أعد المحاولة. '
+    const retry = document.createElement('button')
+    retry.textContent = 'إعادة المحاولة'
+    retry.onclick = () => window.location.reload()
+    notice.append(retry)
+    document.body.prepend(notice)
+  }
+  window.addEventListener('vite:preloadError', recoverChunk)
+  window.addEventListener('error', (event) => {
+    if (/Failed to fetch dynamically imported module|Importing a module script failed/.test(event.message)) {
+      recoverChunk()
     }
   })
 }

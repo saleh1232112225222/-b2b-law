@@ -187,7 +187,7 @@ describe('Bidirectional Schema Drift & Canonical Contract Verification (Phase R2
     // 1. PostgreSQL Oracle: Real PGlite Database Execution (Fail-Closed)
     // ----------------------------------------------------------------------
     pglite = new PGlite()
-    const schemaSqlPath = path.resolve(__dirname, '../../../../cloud-server/src/db/schema.sql')
+    const schemaSqlPath = path.resolve(__dirname, '../../../../scripts/legacy-schema.fixture.sql')
     const migDir = path.resolve(__dirname, '../../../../cloud-server/src/db/migrations')
 
     async function executePgSqlFile(filePath: string) {
@@ -243,7 +243,7 @@ describe('Bidirectional Schema Drift & Canonical Contract Verification (Phase R2
     // 1. Run 0000_dear_domino.sql first (creates base migration tables)
     await executePgSqlFile(path.join(migDir, '0000_dear_domino.sql'))
 
-    // 2. Run schema.sql (creates remaining business tables)
+    // 2. Run the legacy schema fixture (creates remaining business tables)
     await executePgSqlFile(schemaSqlPath)
 
     // 3. Run remaining migrations 0001 to 0008 in strict sequential order
@@ -850,3 +850,22 @@ describe('Bidirectional Schema Drift & Canonical Contract Verification (Phase R2
     }, 15_000)
   })
 })
+
+it('bootstraps the complete empty PostgreSQL database and validates the migration journal', async () => {
+  const db = new PGlite()
+  try {
+    const root = path.resolve(__dirname, '../../../../cloud-server/src/db')
+    await db.exec(fs.readFileSync(path.join(root, 'schema.sql'), 'utf8'))
+    const journal = JSON.parse(fs.readFileSync(path.join(root, 'migrations/meta/_journal.json'), 'utf8'))
+    const rows = await db.query('SELECT hash, created_at::text AS stamp FROM drizzle.__drizzle_migrations ORDER BY created_at')
+    expect(rows.rows).toEqual(journal.entries.map((entry: {tag:string, when:number}) => ({
+      stamp: String(entry.when),
+      hash: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'migrations', entry.tag + '.sql'))).digest('hex')
+    })))
+    const tables = await db.query<{tablename:string}>("SELECT tablename FROM pg_tables WHERE schemaname='public'")
+    expect(tables.rows.map(row => row.tablename)).toEqual(expect.arrayContaining(['cases','tasks_v2','contracts','invoices','scheduled_reports']))
+    expect((await db.query('SELECT id FROM companies')).rows).toHaveLength(0)
+  } finally {
+    await db.close()
+  }
+}, 60000)

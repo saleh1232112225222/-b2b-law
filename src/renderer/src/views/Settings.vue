@@ -403,6 +403,10 @@
                 </v-btn>
               </v-col>
             </v-row>
+            <v-alert type="info" variant="tonal" class="mb-3">
+              ملف JSON للنقل غير مشفّر ولا يشمل ملفات المرفقات نفسها. احتفظ به في مكان خاص.
+              الحقن يحدّث السجلات المتطابقة. احفظ نسخة مستقلة قبل الدمج.
+            </v-alert>
             <v-row dense class="mb-4">
               <v-col cols="12" sm="6">
                 <v-btn
@@ -427,6 +431,9 @@
                   @click="injectManualSnapshot"
                   >حقن البيانات</v-btn
                 >
+                <v-alert v-if="importReview.length" type="warning" class="mt-3" role="alert">
+                  <div v-for="(line,i) in importReview" :key="i" style="overflow-wrap:anywhere">{{line}}</div>
+                </v-alert>
               </v-col>
             </v-row>
             <v-text-field
@@ -1106,6 +1113,7 @@ const settings = ref<AppSettings>({
 })
 const savingManualSnapshot = ref(false)
 const injectingManualSnapshot = ref(false)
+const importReview = ref<string[]>([])
 const clearing = ref(false)
 const checkingInventory = ref(false)
 const inventory = ref<InventoryItem[]>([])
@@ -1319,6 +1327,7 @@ const exportManualSnapshot = async (): Promise<void> => {
 }
 
 const injectManualSnapshot = async (): Promise<void> => {
+  importReview.value = []
   injectingManualSnapshot.value = true
   try {
     const res = await (window as any).api.system.injectManualSnapshot()
@@ -1336,27 +1345,20 @@ const injectManualSnapshot = async (): Promise<void> => {
       (s: number, c: any) => s + (c.imported || 0),
       0
     )
-    const zeroTables = Object.entries(res.counts || {})
-      .filter(([, c]: any) => c.imported === 0 && c.received > 0)
-      .map(([t]) => t)
-
-    if (totalImported === 0 && totalReceived > 0) {
-      showSnackbar(
-        `فشل الحقن: لم يتم استيراد أي سجل من أصل ${totalReceived}. الأخطاء في الـ Console.`,
-        'error'
-      )
-      console.error('[ImportSnapshot] Zero import - all rows rejected. Errors:', res.errors || [])
-    } else if (res?.errors && res.errors.length > 0) {
-      console.error('[Import Errors]:', res.errors)
-      showSnackbar(
-        `تم الحقن: ${totalImported}/${totalReceived} سجل، مع تجاهل ${res.errors.length} سجل. راجع الـ Console.`,
-        'warning'
-      )
+    const unchangedAudit = Number(res.unchangedAudit || 0)
+    const auditNote = unchangedAudit ? `، سجلات تدقيق مطابقة لم تتغير: ${unchangedAudit}` : ''
+    const missing=totalReceived-totalImported-unchangedAudit
+    const warnings=res.errors?.length||0
+    const details=Object.entries(res.counts||{}).filter(([k,v]:any)=>v.received!==v.imported+(k==="task_audit_log"?unchangedAudit:0))
+      .map(([k,v]:any)=>k+' — المستلم '+v.received+'، المنقول '+v.imported)
+    const notes=Object.entries(res.issues||{}).map(([k,v])=>k+' × '+v)
+    if(missing || warnings || notes.length || !totalReceived){
+      importReview.value=[`المنقول ${totalImported} من ${totalReceived}${auditNote}، غير المنقول ${missing}. رسائل الاستيراد ${warnings}، وقد تتعدد للسجل الواحد.`,...details,...notes]
+      showSnackbar(importReview.value[0],'warning')
       await fetchInventory()
-      setTimeout(() => window.location.reload(), 3000)
     } else {
       showSnackbar(
-        `تم حقن البيانات بنجاح (${totalImported} سجل) — جاري إعادة التحميل...`,
+        `تم حقن البيانات بنجاح (${totalImported} سجل${auditNote}) — جاري إعادة التحميل...`,
         'success'
       )
       await fetchInventory()

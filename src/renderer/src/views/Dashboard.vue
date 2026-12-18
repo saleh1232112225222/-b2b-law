@@ -210,8 +210,7 @@ import TimeSeriesLineChart from '../components/charts/TimeSeriesLineChart.vue'
 import {
   computeImportantDates,
   getSixMonthKeys,
-  getMonthRange,
-  isActiveCaseStatus
+  getMonthRange
 } from '../utils/dashboardAnalytics'
 import { gregorianIsoToHijriIso } from '../utils/hijriIso'
 import type { Session } from '../types/session'
@@ -328,7 +327,7 @@ const refreshCaseCounts = async (): Promise<void> => {
     const base = { q: '', status: 'الكل', priority: 'الكل', page: 1, pageSize: 1 }
     const [total, active, pending, closed, urgent] = await Promise.all([
       api.count(base),
-      api.count({ ...base, status: 'قيد النظر' }),
+      api.count({ ...base, status: 'نشطة' }),
       api.count({ ...base, status: 'معلقة' }),
       api.count({ ...base, status: 'مغلقة' }),
       api.count({ ...base, priority: 'عالية' })
@@ -531,11 +530,7 @@ const stats = computed(() => [
   },
   {
     title: 'القضايا النشطة',
-    value:
-      safeArray(casesStore.cases).length > 0
-        ? safeArray(casesStore.cases).filter((c) => isActiveCaseStatus(c.status, c.is_archived))
-            .length
-        : caseCounts.value.active || 0,
+    value: caseCounts.value.active,
     icon: 'gavel',
     color: 'indigo',
     to: '/cases'

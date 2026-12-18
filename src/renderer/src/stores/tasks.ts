@@ -66,27 +66,12 @@ export const useTasksStore = defineStore('tasks', () => {
 
   const refreshStats = async (): Promise<void> => {
     const base = buildBaseParams()
-    // Total is active + archived to maintain correct percentages if completed includes archived
-    const activeTotal = await window.api.tasks.count({ ...base, status: 'all', is_archived: 0 })
-    const archivedTotal = await window.api.tasks.count({ ...base, is_archived: 1 })
-    const total = activeTotal + archivedTotal
-
-    const in_progress = await window.api.tasks.count({
-      ...base,
-      status: 'in_progress',
-      is_archived: 0
-    })
-
-    // Completed includes: status='completed', status='closed', or any archived task
-    const completed_count = await window.api.tasks.count({
-      ...base,
-      status: 'completed',
-      is_archived: 0
-    })
-    const closed_count = await window.api.tasks.count({ ...base, status: 'closed', is_archived: 0 })
-    const archived_count = await window.api.tasks.count({ ...base, is_archived: 1 })
-
-    const completed = completed_count + closed_count + archived_count
+    const count = async (status:string):Promise<number> => Number(await window.api.tasks.count({...base,status,is_archived:0}))
+    const [all,cancelled,complete,closed,done,in_progress]=await Promise.all(
+      ['all','cancelled','completed','closed','done','in_progress'].map(count)
+    )
+    const total=all-cancelled
+    const completed=complete+closed+done
     stats.value = { total, in_progress, completed }
   }
 

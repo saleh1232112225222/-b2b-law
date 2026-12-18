@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist/capacitor',
   server: {
     androidScheme: 'https',
-    cleartext: true,
+    cleartext: false,
     hostname: 'localhost'
   },
   plugins: {

@@ -31,6 +31,7 @@ export default defineConfig(
     ]
   },
   tseslint.configs.recommended,
+  { files: ['src/renderer/src/**/*.vue'], languageOptions: { globals: { __APP_VERSION__: 'readonly' } } },
   eslintPluginVue.configs['flat/recommended'],
   {
     files: ['**/*.vue'],

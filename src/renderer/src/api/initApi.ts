@@ -8,7 +8,7 @@ export function initApiAdapter(): void {
     const isLocalhost =
       typeof window !== 'undefined' &&
       (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-    setCloudBaseUrl(isLocalhost ? '/api' : __API_BASE_URL__ || '/api')
+    setCloudBaseUrl(isLocalhost && !__CAPACITOR_BUILD__ ? '/api' : __API_BASE_URL__ || '/api')
     window.api = api
   }
 }

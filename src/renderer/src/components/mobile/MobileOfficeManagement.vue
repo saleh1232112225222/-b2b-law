@@ -219,6 +219,7 @@
 </template>
 
 <script setup lang="ts">
+import { useOfficeManagementStore } from '../../stores/officeManagement'
 import { ref, computed, onMounted } from 'vue'
 
 const loading = ref(true)
@@ -292,7 +293,7 @@ const getRoleLabel = (role: string) => partnerRoles[role] || role || 'شريك'
 const loadData = async () => {
   loading.value = true
   try {
-    const store = (await import('../../stores/officeManagement')).useOfficeManagementStore()
+    const store = useOfficeManagementStore()
     await Promise.all([
       store.fetchDashboard({ month: selectedMonth.value, year: selectedYear.value }),
       store.fetchExpenses({ month: selectedMonth.value, year: selectedYear.value }),
@@ -310,7 +311,7 @@ const loadData = async () => {
 const handleAddExpense = async () => {
   saving.value = true
   try {
-    const store = (await import('../../stores/officeManagement')).useOfficeManagementStore()
+    const store = useOfficeManagementStore()
     await store.addExpense(newExpense.value)
     showAddExpense.value = false
     newExpense.value = {

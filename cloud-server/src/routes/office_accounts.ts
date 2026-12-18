@@ -647,7 +647,7 @@ router.get(
         LEFT JOIN cases c ON f.case_id = c.id AND c.company_id = f.company_id
         LEFT JOIN case_parties cp ON cp.case_id = c.id AND cp.party_type = 'client'
         LEFT JOIN accounts acc ON f.account_id = acc.id AND acc.company_id = f.company_id
-        LEFT JOIN invoices inv ON f.reference_id = inv.id AND inv.company_id = f.company_id
+        LEFT JOIN invoices inv ON f.reference_id = inv.id::text AND inv.company_id = f.company_id
         WHERE f.company_id = $2
           AND (f.client_id = $1 OR c.client_id = $1 OR cp.client_id = $1)
         ORDER BY f.date DESC

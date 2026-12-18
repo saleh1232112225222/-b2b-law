@@ -48,7 +48,7 @@ function extractSqliteCreateTableBlocks(sqlText) {
 
 // 1. Extract PostgreSQL Schemas (79 tables)
 const pgDir = path.join(rootDir, 'cloud-server/src/db')
-const schemaSql = fs.readFileSync(path.join(pgDir, 'schema.sql'), 'utf8')
+const schemaSql = fs.readFileSync(path.join(__dirname, 'legacy-schema.fixture.sql'), 'utf8')
 const pgTables = LexicalSqlParser.parseTables(schemaSql)
 
 const migDir = path.join(pgDir, 'migrations')
@@ -117,7 +117,7 @@ if (fs.existsSync(dbTs)) {
   const blocks = extractSqliteCreateTableBlocks(dbContent)
   mergeSqlite(blocks.join(';\n'))
   // Parse addColumn statements
-  const addColRegex = /addColumn\(\s*['"]([a-zA-Z0-9_]+)['"]\s*,\s*['"]([a-zA-Z0-9_]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)/g
+  const addColRegex = /addColumn\(\s*['"]([a-zA-Z0-9_]+)['"]\s*,\s*['"]([a-zA-Z0-9_]+)['"]\s*,\s*(['"])(.*?)\3\s*\)/g
   let m
   while ((m = addColRegex.exec(dbContent)) !== null) {
     const tName = m[1].toLowerCase()

@@ -392,6 +392,20 @@
                 </v-text-field>
               </v-col>
 
+              <v-col v-if="item.id" cols="12">
+                <v-select
+                  v-model="item.final_outcome"
+                  label="نتيجة القضية المعتمدة للتقارير"
+                  variant="outlined" persistent-hint hint="راجع الحكم قبل اعتماد النتيجة. الإغلاق وحده لا يحدد الفوز."
+                  :items="[
+                    { title:'بلا نتيجة معتمدة', value:'pending' },
+                    { title:'فوز كامل', value:'full_win' },
+                    { title:'رد الدعوى لصالح الموكل', value:'dismissed' },
+                    { title:'فوز جزئي', value:'partial_win' },
+                    { title:'تسوية', value:'settled' },
+                    { title:'خسارة', value:'lost' }
+                  ]" />
+              </v-col>
               <v-col cols="12" md="6">
                 <label class="mb-1 font-weight-bold text-navy text-caption d-block">التقييم الفني</label>
                 <v-textarea

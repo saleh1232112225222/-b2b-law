@@ -492,7 +492,6 @@ const handleVerify = async () => {
 </script>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Almarai:wght@300;400;700;800&display=swap');
 
 .login-container {
   background-color: #050505;

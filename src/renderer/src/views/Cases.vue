@@ -5,7 +5,7 @@
         <CaseHeader @add="openAddDialog" />
 
         <CaseStatsCards
-          :total="valWithDefault(store.total, 0)"
+          :total="statsCardValue" :title="statsCardTitle"
           :completion-rate="completionRateDisplay"
           :loading="store.loading"
         />
@@ -341,26 +341,13 @@ const refreshCompletionRate = async (): Promise<void> => {
       responsible_user_id: store.responsibleUserId || undefined,
       stage: store.stage && store.stage !== 'الكل' ? store.stage : undefined
     }
-    const [total, active, closed, archived, finished, finalJudgment, asIfNever] = await Promise.all(
-      [
-        api.cases.count({ ...baseParams, status: 'الكل' }),
-        api.cases.count({ ...baseParams, status: 'نشطة' }),
-        api.cases.count({ ...baseParams, status: 'مغلقة' }),
-        api.cases.count({ ...baseParams, status: 'مؤرشفة' }),
-        api.cases.count({ ...baseParams, status: 'منتهية' }),
-        api.cases.count({ ...baseParams, status: 'محكومة بحكم نهائي' }),
-        api.cases.count({ ...baseParams, status: 'كأن لم تكن' })
-      ]
-    )
-    activeCasesTotal.value = Number(active || 0)
-    const totalNum = Number(total || 0)
-    const doneNum =
-      Number(closed || 0) +
-      Number(archived || 0) +
-      Number(finished || 0) +
-      Number(finalJudgment || 0) +
-      Number(asIfNever || 0)
-    completionRate.value = totalNum > 0 ? Math.round((doneNum / totalNum) * 100) : 0
+    const [total,active,decided]=await Promise.all([
+      api.cases.count({...baseParams,status:'الكل'}),
+      api.cases.count({...baseParams,status:'نشطة'}),
+      api.cases.count({...baseParams,status:'report_decided'})
+    ])
+    activeCasesTotal.value=Number(active)
+    completionRate.value=Number(total)>0 ? Math.round(Number(decided)*1000/Number(total))/10 : null
   } catch {
     completionRate.value = null
   }

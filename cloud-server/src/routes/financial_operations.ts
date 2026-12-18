@@ -216,7 +216,7 @@ financialOperationsRouter.get(
         LEFT JOIN clients cl ON f.client_id = cl.id AND cl.company_id = f.company_id
         LEFT JOIN clients ccl ON c.client_id = ccl.id AND ccl.company_id = f.company_id
         LEFT JOIN accounts acc ON f.account_id = acc.id AND acc.company_id = f.company_id
-        LEFT JOIN invoices inv ON f.reference_id = inv.id AND inv.company_id = f.company_id
+        LEFT JOIN invoices inv ON f.reference_id = inv.id::text AND inv.company_id = f.company_id
         ${whereSql}
         ORDER BY f.date ${sortDir}, f.created_at ${sortDir}
         LIMIT $${limitIdx} OFFSET $${offsetIdx}
@@ -274,7 +274,7 @@ financialOperationsRouter.get(
              FROM office_expenses oe
              WHERE oe.company_id = $1
                AND NOT EXISTS (
-                 SELECT 1 FROM finances f WHERE f.company_id = $1 AND (f.reference_id = oe.id OR f.id = oe.id)
+                 SELECT 1 FROM finances f WHERE f.company_id = $1 AND (f.reference_id = oe.id::text OR f.id = oe.id)
                )`,
             [companyId]
           ).catch(() => ({ rows: [{ total: 0 }] })),

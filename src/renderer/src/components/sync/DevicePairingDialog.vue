@@ -87,7 +87,7 @@
 
       <v-card-actions class="pa-4">
         <v-spacer />
-        <v-btn variant="plain" @click="close" :disabled="loading">إلغاء</v-btn>
+        <v-btn variant="plain" :disabled="loading" @click="close">إلغاء</v-btn>
         <v-btn
           color="primary"
           variant="flat"

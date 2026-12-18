@@ -23,7 +23,9 @@ tasksRouter.get('/count', requirePermission('view_tasks'), async (req: Request, 
     const params: any[] = [companyId]
     let paramIndex = 2
 
-    if (status && status !== 'all') {
+    if(status==='in_progress') {
+      whereClause+=" AND status IN ('in_progress','pending')"
+    } else if (status && status !== 'all') {
       whereClause += ` AND status = $${paramIndex++}`
       params.push(status)
     }
@@ -76,7 +78,9 @@ tasksRouter.get('/', requirePermission('view_tasks'), async (req: Request, res: 
     const params: any[] = [companyId]
     let paramIndex = 2
 
-    if (status && status !== 'all') {
+    if(status==='in_progress'){
+      whereClause+=" AND tasks_v2.status IN ('in_progress','pending')"
+    } else if (status && status !== 'all') {
       whereClause += ` AND tasks_v2.status = $${paramIndex++}`
       params.push(status)
     }

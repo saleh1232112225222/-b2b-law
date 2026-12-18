@@ -46,7 +46,7 @@
                 ><LucideIcon name="file-text" :size="18" class="text-gold me-3"
               /></template>
               <v-list-item-title class="text-white font-weight-black"
-                >تقرير PDF تفصيلي</v-list-item-title
+                >تقرير PDF</v-list-item-title
               >
             </v-list-item>
             <v-list-item class="premium-hover-row" @click="printPage">
@@ -93,9 +93,9 @@
           <div class="d-flex justify-space-between align-start mb-6">
             <div>
               <div class="text-subtitle-2 font-weight-black text-gold opacity-60 mb-1">
-                نسبة النجاح القضائي
+                النجاح الوزني للنتائج المسجلة
               </div>
-              <div class="text-h5 font-weight-black text-success">{{ summary.cases.winRate }}%</div>
+              <div class="text-h5 font-weight-black text-success">{{ summary.cases.closed ? summary.cases.winRate+'%' : 'لا نتيجة' }}</div>
             </div>
             <div class="glass-panel-light pa-3 rounded-xl border border-success border-opacity-20">
               <LucideIcon name="trophy" :size="24" class="text-success" />
@@ -108,8 +108,8 @@
             rounded
           />
           <div class="d-flex justify-space-between mt-4 text-caption font-weight-black">
-            <span class="text-success">{{ summary.cases.won }} حكم لصالحنا</span>
-            <span class="text-white opacity-40">{{ summary.cases.lost }} خسارة</span>
+            <span class="text-success">{{ summary.cases.won }} كسب كامل أو رد</span>
+            <span class="text-white opacity-40">{{ summary.cases.lost }} خسارة {{ summary.cases.closed ? '('+summary.cases.lossRate+'%)' : '' }}</span>
           </div>
         </v-card>
       </v-col>
@@ -122,10 +122,10 @@
           <div class="d-flex justify-space-between align-start mb-6">
             <div>
               <div class="text-subtitle-2 font-weight-black text-gold opacity-60 mb-1">
-                كفاءة إنجاز المهام
+                إنجاز المهام دون المؤرشف والملغى
               </div>
               <div class="text-h5 font-weight-black text-accent">
-                {{ summary.tasks.completionRate }}%
+                {{ summary.tasks.completed+summary.tasks.pending ? summary.tasks.completionRate+'%' : 'لا مهام' }}
               </div>
             </div>
             <div class="glass-panel-light pa-3 rounded-xl border border-accent border-opacity-20">
@@ -140,7 +140,7 @@
           />
           <div class="d-flex justify-space-between mt-4 text-caption font-weight-black">
             <span class="text-accent">{{ summary.tasks.completed }} منجز</span>
-            <span class="text-white opacity-40">{{ summary.tasks.pending }} معلق</span>
+            <span class="text-white opacity-40">{{ summary.tasks.pending }} غير منجز</span>
           </div>
         </v-card>
       </v-col>
@@ -153,10 +153,10 @@
           <div class="d-flex justify-space-between align-start mb-6">
             <div>
               <div class="text-subtitle-2 font-weight-black text-gold opacity-60 mb-1">
-                معدل التحصيل المالي
+                تحصيل أتعاب الخدمات القانونية
               </div>
               <div class="text-h5 font-weight-black text-warning">
-                {{ summary.finances.collectionRate }}%
+                {{ summary.finances.collectionRate == null ? 'لا بيانات' : summary.finances.collectionRate+'%' }}
               </div>
             </div>
             <div class="glass-panel-light pa-3 rounded-xl border border-warning border-opacity-20">
@@ -164,7 +164,7 @@
             </div>
           </div>
           <v-progress-linear
-            :model-value="summary.finances.collectionRate"
+            :model-value="summary.finances.collectionRate ?? 0"
             color="warning"
             height="8"
             rounded
@@ -196,7 +196,7 @@
             {{ formatCurrency(summary.enforcement.collected) }}
           </div>
           <div class="text-caption text-gold opacity-40 font-weight-black">
-            إجمالي مبالغ التنفيذ المنتهية
+            إجمالي المحصل في ملفات التنفيذ
           </div>
         </v-card>
       </v-col>
@@ -216,7 +216,7 @@
                 لوحة إنتاجية الفريق (Efficiency Leaderboard)
               </div>
               <div class="text-caption text-gold opacity-40">
-                تصنيف الموظفين حسب معامل الإنجاز النوعي
+                المعامل = المهام المكتملة والمغلقة ÷ المهام المحتسبة × 10
               </div>
             </div>
             <v-spacer />
@@ -276,7 +276,7 @@
                     />
                   </div>
                 </td>
-                <td class="text-center font-weight-black text-white text-h6">{{ emp.memos }}</td>
+                <td class="text-center font-weight-black text-white text-h6">{{ emp.memos ?? "غير متاح" }}</td>
                 <td class="text-center">
                   <v-chip
                     :color="getLevelColor(emp.level)"
@@ -306,7 +306,7 @@
 
           <div class="mb-8">
             <div class="d-flex justify-space-between mb-3">
-              <span class="text-subtitle-2 text-white font-weight-bold">القضايا النشطة</span>
+              <span class="text-subtitle-2 text-white font-weight-bold">بلا نتيجة مسجلة</span>
               <span class="text-subtitle-2 font-weight-black text-accent">{{
                 summary.cases.active
               }}</span>
@@ -321,7 +321,7 @@
 
           <div class="mb-10">
             <div class="d-flex justify-space-between mb-3">
-              <span class="text-subtitle-2 text-white font-weight-bold">القضايا المغلقة</span>
+              <span class="text-subtitle-2 text-white font-weight-bold">بنتيجة مسجلة</span>
               <span class="text-subtitle-2 font-weight-black text-success">{{
                 summary.cases.closed
               }}</span>
@@ -376,11 +376,11 @@
           >
             <div class="d-flex align-center">
               <LucideIcon name="lightbulb" :size="20" class="text-accent me-3" />
-              <span class="text-subtitle-2 font-weight-black text-accent">توصية محرك الذكاء:</span>
+              <span class="text-subtitle-2 font-weight-black text-accent">طريقة احتساب الإنجاز:</span>
             </div>
             <p class="text-caption text-white opacity-80 leading-relaxed font-weight-bold">
-              بناءً على وتيرة العمل الحالية، يحتاج المكتب لزيادة معدل إغلاق المهام بنسبة
-              <span class="text-accent">15%</span> لتحقيق المستهدف السنوي المخطط له.
+              المكتمل والمغلق {{ summary.tasks.completed }} من {{ summary.tasks.completed + summary.tasks.pending }} مهمة.
+              المستبعد من الحساب: {{ summary.tasks.archived }} مؤرشفة و{{ summary.tasks.cancelled }} ملغاة.
             </p>
           </div>
         </v-card>
@@ -431,7 +431,7 @@ const normalizeSummary = (response: any): any => {
 
   return {
     cases: {
-      winRate: toNumber(cases.winRate),
+      winRate: toNumber(cases.winRate),lossRate:toNumber(cases.lossRate),
       won,
       lost,
       active,
@@ -439,12 +439,12 @@ const normalizeSummary = (response: any): any => {
       total: toNumber(cases.total) || active + closed || won + lost
     },
     tasks: {
-      completionRate: toNumber(tasks.completionRate),
+      completionRate: toNumber(tasks.completionRate), archived:tasks.archived,cancelled:tasks.cancelled,
       completed: toNumber(tasks.completed),
       pending: toNumber(tasks.pending)
     },
     finances: {
-      collectionRate: toNumber(finances.collectionRate),
+      collectionRate: finances.collectionRate == null ? null : toNumber(finances.collectionRate),
       income: toNumber(finances.income)
     },
     enforcement: {
@@ -464,11 +464,11 @@ const normalizeSummary = (response: any): any => {
         score: toNumber(employee.score),
         tasks: {
           done: toNumber(
-            employee.tasks?.done ?? employee.tasksCompleted ?? employee.tasksDone ?? taskTotal
+            employee.tasks?.done ?? employee.tasksCompleted ?? employee.tasksDone ?? 0
           ),
           total: taskTotal
         },
-        memos: toNumber(employee.memos ?? employee.memosCount),
+        memos: employee.memos ?? employee.memosCount,
         level: employee.level || ''
       }
     })

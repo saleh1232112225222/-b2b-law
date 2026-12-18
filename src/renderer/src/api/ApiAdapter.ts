@@ -2670,17 +2670,7 @@ const api = {
                   return
                 }
 
-                // Web / Mock Mode: Ingest tables locally so the web app can work with the injected data
-                const counts: Record<string, { received: number; imported: number }> = {}
-                for (const [table, rows] of Object.entries(tablesToSend)) {
-                  counts[table] = { received: rows.length, imported: rows.length }
-                  try {
-                    localStorage.setItem(`mock_table_${table}`, JSON.stringify(rows))
-                  } catch (err) {
-                    console.warn(`[LocalImport] Could not store table ${table}:`, err)
-                  }
-                }
-                resolve({ success: true, counts })
+                throw new Error('الحقن يتطلب جلسة خادم فعلية. لم تُنقل البيانات.')
               } catch (e) {
                 reject(e)
               }

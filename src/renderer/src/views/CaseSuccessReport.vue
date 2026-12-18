@@ -10,10 +10,10 @@
         {{ filters.from || 'البداية' }} إلى {{ filters.to || 'الآن' }}
       </p>
       <div v-if="stats" class="mb-4">
-        <strong>معدل النجاح الوزني: {{ stats.successRate }}%</strong> | 
-        <strong>نسبة الحسم التام: {{ stats.pureWinRate }}%</strong> | 
-        <strong>إجمالي القضايا المغلقة: {{ stats.closedCases }}</strong> | 
-        <strong>نسبة الاسترداد المالي: {{ stats.financialRecoveryRate }}%</strong>
+        <strong>معدل النجاح الوزني: {{ stats.closedCases ? stats.successRate+'%' : 'لا نتيجة' }}</strong> |
+        <strong>نسبة الحسم التام: {{ stats.closedCases ? stats.pureWinRate+'%' : 'لا نتيجة' }}</strong> |
+        <strong>القضايا ذات النتيجة المسجلة: {{ stats.closedCases }}</strong> |
+        <strong>نسبة المحكوم إلى المطالب به: {{ stats.totalClaimedAmount ? stats.financialRecoveryRate + '%' : 'لا بيانات مكتملة' }}</strong>
       </div>
     </section>
 
@@ -29,7 +29,7 @@
               تقرير نسب نجاح القضايا ومؤشرات الإنجاز
             </h1>
             <p class="text-subtitle-2 text-gold opacity-60 font-weight-medium">
-              قياس معياري دقيق لمعدلات كسب الدعاوى وحسم النزاعات وفق دور العميل وتشريح أسباب الإخفاق
+              تُحتسب النتائج المسجلة مرة واحدة لكل قضية. القضايا بلا نتيجة لا تدخل في نسب الكسب والخسارة.
             </p>
           </div>
         </div>
@@ -64,7 +64,7 @@
               <template #prepend>
                 <LucideIcon name="file-text" :size="18" class="text-gold me-3" />
               </template>
-              <v-list-item-title class="text-white font-weight-black">تقرير PDF تفصيلي</v-list-item-title>
+              <v-list-item-title class="text-white font-weight-black">تقرير PDF</v-list-item-title>
             </v-list-item>
             <v-list-item class="premium-hover-row" @click="printPage">
               <template #prepend>
@@ -174,7 +174,7 @@
                   معدل النجاح الوزني
                 </div>
                 <div class="text-h4 font-weight-black text-success">
-                  {{ stats.successRate }}%
+                  {{ stats.closedCases ? stats.successRate+'%' : 'لا نتيجة' }}
                 </div>
               </div>
               <div class="glass-panel-light pa-3 rounded-xl border border-success border-opacity-30">
@@ -203,10 +203,10 @@
             <div class="d-flex justify-space-between align-start mb-3">
               <div>
                 <div class="text-caption font-weight-black text-gold opacity-80 mb-1">
-                  نسبة الحسم التام (كسب قطعي)
+                  الكسب الكامل أو رد الدعوى
                 </div>
                 <div class="text-h4 font-weight-black text-accent">
-                  {{ stats.pureWinRate }}%
+                  {{ stats.closedCases ? stats.pureWinRate+'%' : 'لا نتيجة' }}
                 </div>
               </div>
               <div class="glass-panel-light pa-3 rounded-xl border border-accent border-opacity-30">
@@ -235,10 +235,10 @@
             <div class="d-flex justify-space-between align-start mb-3">
               <div>
                 <div class="text-caption font-weight-black text-gold opacity-80 mb-1">
-                  معدل الاسترداد المالي
+                  نسبة المحكوم إلى المطالب به
                 </div>
                 <div class="text-h4 font-weight-black text-gold">
-                  {{ stats.financialRecoveryRate }}%
+                  {{ stats.totalClaimedAmount ? stats.financialRecoveryRate + '%' : 'لا بيانات مكتملة' }}
                 </div>
               </div>
               <div class="glass-panel-light pa-3 rounded-xl border border-gold border-opacity-30">
@@ -267,10 +267,10 @@
             <div class="d-flex justify-space-between align-start mb-3">
               <div>
                 <div class="text-caption font-weight-black text-gold opacity-80 mb-1">
-                  متوسط مدة التقاضي للحكم
+                  متوسط مدة التقاضي ({{ stats.durationSamples }} قضية)
                 </div>
                 <div class="text-h4 font-weight-black text-white">
-                  {{ stats.avgDurationDays }} <span class="text-body-2 text-gold opacity-70">يوم</span>
+                  {{ stats.durationSamples ? stats.avgDurationDays : '—' }} <span class="text-body-2 text-gold opacity-70">يوم</span>
                 </div>
               </div>
               <div class="glass-panel-light pa-3 rounded-xl border border-white border-opacity-20">
@@ -278,8 +278,8 @@
               </div>
             </div>
             <div class="d-flex align-center justify-space-between text-tiny font-weight-bold text-gold opacity-80 mt-3">
-              <span>قضايا مغلقة: {{ stats.closedCases }}</span>
-              <span>قيد النظر: {{ stats.pendingCases }}</span>
+              <span>بنتيجة: {{ stats.closedCases }}</span>
+              <span>بلا نتيجة: {{ stats.pendingCases }}</span>
               <span>الإجمالي: {{ stats.totalCases }}</span>
             </div>
           </v-card>
@@ -290,7 +290,7 @@
       <v-card elevation="0" class="glass-card pa-4 rounded-xl border border-gold border-opacity-10 mb-6">
         <div class="text-caption font-weight-black text-gold mb-3 d-flex align-center">
           <LucideIcon name="pie-chart" :size="16" class="me-2 text-accent" />
-          تفصيل أحكام القضايا المغلقة ({{ stats.closedCases }} قضية)
+          تفصيل النتائج المسجلة ({{ stats.closedCases }} قضية) · تحتاج مراجعة النتيجة: {{ stats.needsReview }}
         </div>
         <v-row dense>
           <v-col cols="6" sm="4" md="2">
@@ -319,13 +319,13 @@
           </v-col>
           <v-col cols="6" sm="4" md="2">
             <div class="pa-3 rounded-lg text-center border border-error border-opacity-30 bg-error-opacity-10">
-              <div class="text-tiny font-weight-bold text-error mb-1">حكم ضد الموكل (خاسرة)</div>
-              <div class="text-h6 font-weight-black text-error">{{ stats.lostCases }}</div>
+              <div class="text-tiny font-weight-bold text-error mb-1">الخسارة من النتائج المسجلة</div>
+              <div class="text-h6 font-weight-black text-error">{{ stats.lostCases }} · {{ stats.closedCases ? stats.lossRate + '%' : 'لا نتيجة' }}</div>
             </div>
           </v-col>
           <v-col cols="6" sm="4" md="2">
             <div class="pa-3 rounded-lg text-center border border-grey border-opacity-30 bg-grey-opacity-10">
-              <div class="text-tiny font-weight-bold text-grey mb-1">قيد التداول / غير محكومة</div>
+              <div class="text-tiny font-weight-bold text-grey mb-1">بلا نتيجة مسجلة</div>
               <div class="text-h6 font-weight-black text-white">{{ stats.pendingCases }}</div>
             </div>
           </v-col>
@@ -376,14 +376,14 @@
                     </div>
                     <div class="text-end">
                       <div class="text-h5 font-weight-black text-success">
-                        {{ calcPercent(r.total_success, r.total) }}%
+                        {{ r.closed ? r.rate+'%' : 'لا نتيجة' }}
                       </div>
-                      <div class="text-tiny text-gold opacity-70">معدل النجاح التراكمي</div>
+                      <div class="text-tiny text-gold opacity-70">النجاح الوزني للنتائج المسجلة</div>
                     </div>
                   </div>
 
                   <v-progress-linear
-                    :model-value="calcPercent(r.total_success, r.total)"
+                    :model-value="Number(r.rate || 0)"
                     color="success"
                     height="8"
                     rounded
@@ -429,14 +429,14 @@
                   <td class="text-center">
                     <div class="d-flex align-center gap-2">
                       <v-progress-linear
-                        :model-value="calcPercent(t.total_success, t.total)"
-                        :color="getSuccessColor(calcPercent(t.total_success, t.total))"
+                        :model-value="Number(t.rate || 0)"
+                        :color="getSuccessColor(Number(t.rate || 0))"
                         height="6"
                         rounded
                         class="flex-grow-1"
                       />
                       <span class="text-caption font-weight-black" style="min-width: 40px;">
-                        {{ calcPercent(t.total_success, t.total) }}%
+                        {{ t.closed ? t.rate+'%' : 'لا نتيجة' }}
                       </span>
                     </div>
                   </td>
@@ -471,14 +471,14 @@
                   <td class="text-center">
                     <div class="d-flex align-center gap-2">
                       <v-progress-linear
-                        :model-value="calcPercent(l.total_success, l.total)"
-                        :color="getSuccessColor(calcPercent(l.total_success, l.total))"
+                        :model-value="Number(l.rate || 0)"
+                        :color="getSuccessColor(Number(l.rate || 0))"
                         height="6"
                         rounded
                         class="flex-grow-1"
                       />
                       <span class="text-caption font-weight-black" style="min-width: 40px;">
-                        {{ calcPercent(l.total_success, l.total) }}%
+                        {{ l.closed ? l.rate+'%' : 'لا نتيجة' }}
                       </span>
                     </div>
                   </td>
@@ -578,11 +578,6 @@ const stats = ref<any>(null)
 const breakdown = ref<any>(null)
 const failureData = ref<any>(null)
 
-const calcPercent = (part: number, total: number): number => {
-  if (!total || total === 0) return 0
-  return Math.round((part / total) * 1000) / 10
-}
-
 const getSuccessColor = (pct: number): string => {
   if (pct >= 80) return 'success'
   if (pct >= 60) return 'accent'
@@ -666,8 +661,7 @@ const exportPdf = async () => {
       window.print()
     }
   } catch (err) {
-    console.error('PDF export failed:', err)
-    window.print()
+    error.value = 'تعذر تصدير التقرير: ' + String(err)
   }
 }
 
@@ -679,15 +673,16 @@ const exportCsv = async () => {
   try {
     const reportsApi = (window as any).api?.reports
     const rows = [
-      { المؤشر: 'معدل النجاح الوزني', القيمة: `${stats.value?.successRate || 0}%` },
-      { المؤشر: 'نسبة الحسم التام', القيمة: `${stats.value?.pureWinRate || 0}%` },
-      { المؤشر: 'إجمالي القضايا المغلقة', القيمة: stats.value?.closedCases || 0 },
+      { المؤشر: 'نسبة الخسارة', القيمة: stats.value?.closedCases ? stats.value.lossRate+'%' : 'لا نتيجة' },
+      { المؤشر: 'معدل النجاح الوزني', القيمة: stats.value?.closedCases ? stats.value.successRate+'%' : 'لا نتيجة' },
+      { المؤشر: 'نسبة الحسم التام', القيمة: stats.value?.closedCases ? stats.value.pureWinRate+'%' : 'لا نتيجة' },
+      { المؤشر: 'القضايا ذات النتيجة المسجلة', القيمة: stats.value?.closedCases || 0 },
       { المؤشر: 'أحكام بكامل الطلبات', القيمة: stats.value?.fullWinCases || 0 },
       { المؤشر: 'رد الدعوى / صرف نظر', القيمة: stats.value?.dismissedCases || 0 },
       { المؤشر: 'تسوية / صلح', القيمة: stats.value?.settledCases || 0 },
       { المؤشر: 'كسب جزئي', القيمة: stats.value?.partialWinCases || 0 },
       { المؤشر: 'قضايا خاسرة', القيمة: stats.value?.lostCases || 0 },
-      { المؤشر: 'معدل الاسترداد المالي', القيمة: `${stats.value?.financialRecoveryRate || 0}%` },
+      { المؤشر: 'نسبة المحكوم إلى المطالب به', القيمة: stats.value?.totalClaimedAmount ? stats.value.financialRecoveryRate+'%' : 'لا بيانات' },
       { المؤشر: 'متوسط مدة التقاضي (يوم)', القيمة: stats.value?.avgDurationDays || 0 }
     ]
     if (reportsApi?.exportCsv) {

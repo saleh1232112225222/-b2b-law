@@ -125,9 +125,9 @@
     <template #[`item.actions`]="{ item }">
       <div class="d-flex justify-end">
         <v-menu location="bottom" :close-on-content-click="true" transition="slide-y-transition">
-          <template #activator="{ props }">
+          <template #activator="{ props: menuProps }">
             <v-btn
-              v-bind="props"
+              v-bind="menuProps"
               icon
               variant="tonal"
               color="primary"

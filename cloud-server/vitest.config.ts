@@ -7,7 +7,7 @@ export default defineConfig({
     testTimeout: 120000,
     include: ['src/**/__tests__/**/*.test.ts'],
     env: {
-      DATABASE_URL: 'postgresql://b2b_law:b2b_law_pass@127.0.0.1:5433/b2b_law_db',
+      DATABASE_URL: process.env.TEST_POSTGRES_REPORTS_URL || 'postgresql://127.0.0.1:1/isolated_test_required',
       JWT_SECRET: 'test-jwt-secret-for-b2b-law-reports'
     }
   }

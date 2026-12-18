@@ -1,3 +1,4 @@
+import {judgmentRows,summaryRows,caseMetrics,taskMetrics,employeeMetrics} from './reportMetrics'
 import { Router, Request, Response } from 'express'
 import { query } from '../db/connection'
 import { authMiddleware } from '../middleware/auth'
@@ -12,6 +13,365 @@ import {
   renderMasterCaseDossierHtml
 } from '../services/caseDossierService'
 
+async function readCaseMetrics(companyId:string,filters:any={}){
+  const rows=await query(`SELECT c.id,c.final_outcome,c.status,c.failure_reason,c.registration_date,c.client_role,c.case_type,c.court,
+    c.responsible_user_id,c.claimed_amount,c.awarded_amount,
+    COALESCE(NULLIF(TRIM(u.full_name),''),u.username) AS lawyer_name,
+    (SELECT MAX(j.judgment_date) FROM judgments j WHERE j.case_id=c.id AND j.company_id=c.company_id) AS judgment_date,
+    (SELECT COUNT(*) FROM judgments j WHERE j.case_id=c.id AND j.company_id=c.company_id AND j.judgment_date=(SELECT MAX(jj.judgment_date) FROM judgments jj WHERE jj.case_id=c.id AND jj.company_id=c.company_id)
+      AND TRIM(COALESCE(j.favor,''))='لصالح الموكل') AS supporting_wins,
+    (SELECT COUNT(*) FROM judgments j WHERE j.case_id=c.id AND j.company_id=c.company_id AND j.judgment_date=(SELECT MAX(jj.judgment_date) FROM judgments jj WHERE jj.case_id=c.id AND jj.company_id=c.company_id)) AS latest_count
+    FROM cases c LEFT JOIN users u ON u.id=c.responsible_user_id AND u.company_id=c.company_id WHERE c.company_id=$1`,[companyId])
+  return caseMetrics(rows.rows,filters)
+}
+
+async function judgmentData(companyId:string,filters:any) {
+      const {
+        page = '1',
+        pageSize = '50',
+        caseId,
+        clientId,
+        lawyerId,
+        favor,
+        judgmentType,
+        from,
+        to,
+        q
+      } = filters
+
+      const limit = Math.min(Math.max(parseInt(pageSize as string) || 50, 1), 500)
+      const offset = (Math.max(parseInt(page as string) || 1, 1) - 1) * limit
+
+      let whereSql = 'WHERE j.company_id = $1'
+      const params: any[] = [companyId]
+      let paramIndex = 2
+
+      if (caseId) {
+        whereSql += ` AND j.case_id = $${paramIndex++}`
+        params.push(caseId)
+      }
+      if (clientId) {
+        whereSql += ` AND c.client_id = $${paramIndex++}`
+        params.push(clientId)
+      }
+      if (lawyerId) {
+        whereSql += ` AND c.responsible_user_id = $${paramIndex++}`
+        params.push(lawyerId)
+      }
+      if (favor) {
+        whereSql += ` AND (j.favor = $${paramIndex} OR j.favor ILIKE $${paramIndex})`
+        params.push(`%${favor}%`)
+        paramIndex++
+      }
+      if (judgmentType) {
+        whereSql += ` AND (j.type = $${paramIndex} OR j.judgment_type = $${paramIndex})`
+        params.push(judgmentType)
+        paramIndex++
+      }
+      if (from) {
+        whereSql += ` AND j.judgment_date >= $${paramIndex++}`
+        params.push(from)
+      }
+      if (to) {
+        whereSql += ` AND j.judgment_date <= $${paramIndex++}`
+        params.push(to)
+      }
+      if (q) {
+        whereSql += ` AND (j.judgment_number ILIKE $${paramIndex} OR c.case_number ILIKE $${paramIndex} OR cl.name ILIKE $${paramIndex} OR c.court ILIKE $${paramIndex})`
+        params.push(`%${q}%`)
+        paramIndex++
+      }
+
+      const querySql = `
+        SELECT
+          j.*,
+          COALESCE(j.type, j.judgment_type) as type,
+          COALESCE(j.favor, 'غير محدد') as favor,
+          c.case_number,
+          c.case_type,
+          c.court,
+          c.client_role,
+          c.opponent_name,
+          cl.name as client_name
+        FROM judgments j
+        JOIN cases c ON j.case_id = c.id AND c.company_id = $1
+        LEFT JOIN clients cl ON c.client_id = cl.id AND cl.company_id = $1
+        ${whereSql}
+        ORDER BY j.judgment_date DESC, j.created_at DESC, j.id DESC
+      `
+      const rowsRes = await query(querySql, params)
+      const rawRows = rowsRes.rows
+
+      const sanitizeDeedNumber = (val: any) => {
+        if (!val) return { isRegistered: false, display: 'غير مسجل', raw: '' }
+        const s = String(val).trim()
+        if (
+          !s ||
+          s === '---' ||
+          s === '-' ||
+          s === 'غير مسجل' ||
+          s === 'غير محدد' ||
+          /^0+$/.test(s)
+        ) {
+          return { isRegistered: false, display: 'غير مسجل', raw: s }
+        }
+        return { isRegistered: true, display: s, raw: s }
+      }
+
+      const normalizeStage = (t: string) => {
+        const s = String(t || '').trim()
+        if (s.includes('ابتدائي')) return 'ابتدائي'
+        if (s.includes('استئناف')) return 'استئناف'
+        if (s.includes('عليا') || s.includes('تمييز')) return 'عليا'
+        if (s.includes('قطعي') || s.includes('نهائي')) return 'قطعي'
+        return s || 'غير محدد'
+      }
+
+      for (const r of rawRows) {
+        const deed = sanitizeDeedNumber(r.judgment_number)
+        r.deed_info = deed
+        r.display_judgment_number = deed.display
+        r.is_deed_registered = deed.isRegistered
+        r.normalized_stage = normalizeStage(r.type)
+
+        const plaintiffName =
+          r.client_role === 'مدعى عليه'
+            ? r.opponent_name || 'غير محدد'
+            : r.client_name || 'غير محدد'
+        const defendantName =
+          r.client_role === 'مدعى عليه'
+            ? r.client_name || 'غير محدد'
+            : r.opponent_name || 'غير محدد'
+        r.plaintiff_name = plaintiffName
+        r.defendant_name = defendantName
+
+        if (!r.objection_deadline) {
+          r.display_objection_deadline =
+            r.normalized_stage === 'قطعي' ? 'حكم قطعي / نهائي' : 'غير محدد'
+        } else {
+          r.display_objection_deadline = r.objection_deadline
+        }
+      }
+
+      // Conservative Deduplication: group by (case_id, judgment_date, normalized_stage)
+      const groups = new Map<string, any[]>()
+      for (const r of rawRows) {
+        const gKey = `${r.case_id}__${r.judgment_date || ''}__${r.normalized_stage}`
+        if (!groups.has(gKey)) groups.set(gKey, [])
+        groups.get(gKey)!.push(r)
+      }
+
+      const uniqueRows: any[] = []
+      const excludedDuplicates: any[] = []
+
+      for (const [_, gList] of groups.entries()) {
+        if (gList.length === 1) {
+          uniqueRows.push(gList[0])
+        } else {
+          gList.sort((a, b) => {
+            if (a.is_deed_registered && !b.is_deed_registered) return -1
+            if (!a.is_deed_registered && b.is_deed_registered) return 1
+            const timeA = new Date(a.created_at || a.judgment_date || 0).getTime()
+            const timeB = new Date(b.created_at || b.judgment_date || 0).getTime()
+            return timeB - timeA
+          })
+          uniqueRows.push(gList[0])
+          for (let i = 1; i < gList.length; i++) {
+            excludedDuplicates.push({
+              duplicateId: gList[i].id,
+              primaryId: gList[0].id,
+              caseNumber: gList[i].case_number,
+              judgmentDate: gList[i].judgment_date,
+              stage: gList[i].normalized_stage,
+              reason: 'تطابق في القضية والتاريخ والمرحلة القضائية'
+            })
+          }
+        }
+      }
+
+      uniqueRows.sort((a, b) => {
+        const cmpDate = String(b.judgment_date || '').localeCompare(String(a.judgment_date || ''))
+        if (cmpDate !== 0) return cmpDate
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''))
+      })
+
+      // KPIs
+      const uniqueCaseIds = new Set(uniqueRows.map((r) => r.case_id))
+      const preliminaryCount = uniqueRows.filter((r) => r.normalized_stage === 'ابتدائي').length
+      const appealCount = uniqueRows.filter((r) => r.normalized_stage === 'استئناف').length
+      const finalCount = uniqueRows.filter(
+        (r) => r.normalized_stage === 'قطعي' || r.normalized_stage.includes('نهائي')
+      ).length
+      const otherStagesCount = uniqueRows.length - (preliminaryCount + appealCount + finalCount)
+      const unregisteredDeedsCount = uniqueRows.filter((r) => !r.is_deed_registered).length
+
+      const inFavor = uniqueRows.filter(
+        (r) => r.favor?.includes('لصالح') || r.favor?.includes('للموكل') || r.favor?.includes('كلي')
+      ).length
+      const against = uniqueRows.filter(
+        (r) => r.favor?.includes('ضد') || r.favor?.includes('خصم')
+      ).length
+      const settlement = uniqueRows.filter(
+        (r) => r.favor?.includes('صلح') || r.favor?.includes('تسوية')
+      ).length
+      const partial = uniqueRows.filter(
+        (r) => r.favor?.includes('شبه') || r.favor?.includes('جزئي')
+      ).length
+      const unassigned = uniqueRows.filter((r) => !r.favor || r.favor === 'غير محدد').length
+      const decided = inFavor + against
+      const winRate = decided > 0 ? Math.round((inFavor / decided) * 100) : 0
+
+      // Analytical summary: court & case type distributions
+      const courtCounts: Record<string, number> = {}
+      for (const r of uniqueRows) {
+        const c = r.court || 'غير محدد'
+        courtCounts[c] = (courtCounts[c] || 0) + 1
+      }
+      const byCourt = Object.entries(courtCounts)
+        .map(([court, count]) => ({
+          court,
+          count,
+          percentage: Math.round((count / (uniqueRows.length || 1)) * 100)
+        }))
+        .sort((a, b) => b.count - a.count)
+
+      const caseTypeCounts: Record<string, number> = {}
+      for (const r of uniqueRows) {
+        const ct = r.case_type || 'أخرى'
+        caseTypeCounts[ct] = (caseTypeCounts[ct] || 0) + 1
+      }
+      const byCaseType = Object.entries(caseTypeCounts)
+        .map(([caseType, count]) => ({
+          caseType,
+          count,
+          percentage: Math.round((count / (uniqueRows.length || 1)) * 100)
+        }))
+        .sort((a, b) => b.count - a.count)
+
+      // Case Groups (by_case mode)
+      const caseJudgmentMap = new Map<string, any[]>()
+      for (const r of uniqueRows) {
+        if (!caseJudgmentMap.has(r.case_id)) caseJudgmentMap.set(r.case_id, [])
+        caseJudgmentMap.get(r.case_id)!.push(r)
+      }
+
+      const multiJudgmentCases: any[] = []
+      const caseGroups: any[] = []
+
+      for (const [cId, jList] of caseJudgmentMap.entries()) {
+        jList.sort((a, b) =>
+          String(a.judgment_date || '').localeCompare(String(b.judgment_date || ''))
+        )
+        const base = jList[0]
+        const latest = jList[jList.length - 1]
+
+        const caseObj = {
+          case_id: cId,
+          case_number: base.case_number,
+          court: base.court,
+          case_type: base.case_type,
+          client_name: base.client_name,
+          plaintiff_name: base.plaintiff_name,
+          defendant_name: base.defendant_name,
+          judgments_count: jList.length,
+          latest_judgment_date: latest.judgment_date,
+          latest_favor: latest.favor,
+          latest_stage: latest.normalized_stage,
+          is_multi_stage: jList.length > 1,
+          timeline: jList.map((j) => ({
+            id: j.id,
+            stage: j.normalized_stage,
+            raw_type: j.type,
+            judgment_date: j.judgment_date,
+            judgment_date_hijri: j.judgment_date_hijri,
+            display_judgment_number: j.display_judgment_number,
+            is_deed_registered: j.is_deed_registered,
+            favor: j.favor,
+            objection_deadline: j.display_objection_deadline,
+            notes: j.notes
+          }))
+        }
+
+        caseGroups.push(caseObj)
+        if (jList.length > 1) {
+          multiJudgmentCases.push({
+            caseNumber: base.case_number,
+            court: base.court,
+            judgmentsCount: jList.length,
+            stages: jList.map((j) => j.normalized_stage).join(' ← ')
+          })
+        }
+      }
+
+      caseGroups.sort((a, b) =>
+        String(b.latest_judgment_date || '').localeCompare(String(a.latest_judgment_date || ''))
+      )
+
+      const viewMode = filters.viewMode === 'by_case' ? 'by_case' : 'by_judgment'
+      let pagedRows: any[] = []
+      let pagedCaseGroups: any[] = []
+      let totalItems = 0
+
+      if (viewMode === 'by_case') {
+        totalItems = caseGroups.length
+        pagedCaseGroups = caseGroups.slice(offset, offset + limit)
+        pagedRows = pagedCaseGroups
+      } else {
+        totalItems = uniqueRows.length
+        pagedRows = uniqueRows.slice(offset, offset + limit)
+      }
+
+      return {
+        viewMode,
+        rows: pagedRows,
+        caseGroups: pagedCaseGroups,
+        allUniqueRows: uniqueRows,
+        allCaseGroups: caseGroups,
+        pageInfo: {
+          page: Math.max(parseInt(page as string) || 1, 1),
+          pageSize: limit,
+          totalRows: totalItems,
+          uniqueJudgmentsTotal: uniqueRows.length,
+          uniqueCasesTotal: uniqueCaseIds.size,
+          rawRecordsTotal: rawRows.length
+        },
+        stats: {
+          total: uniqueRows.length,
+          rawTotal: rawRows.length,
+          uniqueCases: uniqueCaseIds.size,
+          preliminaryCount,
+          appealCount,
+          finalCount,
+          otherStagesCount,
+          excludedDuplicatesCount: excludedDuplicates.length,
+          unregisteredDeedsCount,
+          inFavor,
+          against,
+          settlement,
+          partial,
+          unassigned,
+          winRate,
+          byCourt: byCourt.slice(0, 8)
+        },
+        analyticalSummary: {
+          casesByCourt: byCourt,
+          casesByType: byCaseType,
+          stagesDistribution: {
+            preliminary: preliminaryCount,
+            appeal: appealCount,
+            final: finalCount,
+            other: otherStagesCount
+          },
+          multiJudgmentCasesCount: multiJudgmentCases.length,
+          multiJudgmentCasesList: multiJudgmentCases,
+          unregisteredDeedsCount,
+          deedComplianceRate:
+            uniqueRows.length > 0
+              ? Math.round(((uniqueRows.length - unregisteredDeedsCount) / uniqueRows.length) * 100)
+              : 100
+        }
+      }
+}
 export const reportsRouter = Router()
 
 reportsRouter.use(authMiddleware)
@@ -962,11 +1322,18 @@ export async function generateReportHtmlString(
         r.memo_summary || '-'
       ])
       summary = `${type === 'memoranda' ? 'المذكرة المحددة' : 'إجمالي المذكرات المطابقة للتصفية'}: ${result.rows.length}`
-    } else if (type === 'operations' || type === 'operations_advanced') {
-      title =
-        type === 'operations_advanced'
-          ? 'تقرير الأداء التشغيلي التفصيلي'
-          : 'التقرير التشغيلي اليومي'
+    } else if (type === 'judgments') {
+      title='الأحكام والقرارات القضائية'
+      headers=['البيان','المحكمة أو المؤشر','المرحلة أو العدد','التاريخ','النتيجة','الصك','الاعتراض']
+      rows=judgmentRows(await judgmentData(companyId,params))
+    } else if(type==='case-success' || type==='operations_advanced'){
+      title=type==='case-success'?'نسب النجاح والخسارة':'تقرير الأداء والإنتاجية'
+      headers=['المؤشر','القيمة']
+      const {stats}=await readCaseMetrics(companyId,type==='case-success'?params:{})
+      const tasks=type==='case-success'?undefined:taskMetrics((await query('SELECT status,is_archived FROM tasks_v2 WHERE company_id=$1',[companyId])).rows)
+      rows=summaryRows(stats,tasks)
+    } else if (type === 'operations') {
+      title='التقرير التشغيلي اليومي'
       const result = await query(
         `SELECT
            (SELECT COUNT(*) FROM cases WHERE company_id = $1) AS total_cases,
@@ -1052,7 +1419,7 @@ export async function generateReportHtmlString(
       const cells = row
         .map(
           (cell) =>
-            `<td style="border: 1px solid #e2e8f0; padding: 12px; text-align: right;">${cell !== null && cell !== undefined ? cell : ''}</td>`
+            `<td style="border: 1px solid #e2e8f0; padding: 12px; text-align: right;">${String(cell ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')}</td>`
         )
         .join('')
       return `<tr>${cells}</tr>`
@@ -1166,38 +1533,10 @@ reportsRouter.get(
     try {
       const companyId = getCompanyId(req)
 
-      // 1. Cases stats
-      const totalCasesRes = await query('SELECT COUNT(*) FROM cases WHERE company_id = $1', [
-        companyId
-      ])
-      const wonRes = await query(
-        "SELECT COUNT(DISTINCT case_id) FROM judgments WHERE company_id = $1 AND favor = 'موكل'",
-        [companyId]
-      )
-      const lostRes = await query(
-        "SELECT COUNT(DISTINCT case_id) FROM judgments WHERE company_id = $1 AND favor = 'خصم'",
-        [companyId]
-      )
-
-      const totalCases = parseInt(totalCasesRes.rows[0].count) || 0
-      const won = parseInt(wonRes.rows[0].count) || 0
-      const lost = parseInt(lostRes.rows[0].count) || 0
-      const winRate = won + lost > 0 ? Math.round((won / (won + lost)) * 100) : 0
-
-      // 2. Tasks stats
-      const completedTasksRes = await query(
-        "SELECT COUNT(*) FROM tasks_v2 WHERE company_id = $1 AND status IN ('completed', 'closed')",
-        [companyId]
-      )
-      const pendingTasksRes = await query(
-        "SELECT COUNT(*) FROM tasks_v2 WHERE company_id = $1 AND status NOT IN ('completed', 'closed', 'cancelled')",
-        [companyId]
-      )
-
-      const completed = parseInt(completedTasksRes.rows[0].count) || 0
-      const pending = parseInt(pendingTasksRes.rows[0].count) || 0
-      const completionRate =
-        completed + pending > 0 ? Math.round((completed / (completed + pending)) * 100) : 0
+      const memoRows=(await query('SELECT memo_status FROM memoranda WHERE company_id=$1 AND NOT COALESCE(is_archived,false)',[companyId])).rows
+      const submitted=memoRows.filter((m:any)=>m.memo_status && m.memo_status!=='مسودة').length
+      const {stats}=await readCaseMetrics(companyId)
+      const tasks=(await query('SELECT responsible_user_id,status,is_archived FROM tasks_v2 WHERE company_id=$1',[companyId])).rows
 
       // 3. Finances stats
       const incomeRes = await query(
@@ -1212,7 +1551,7 @@ reportsRouter.get(
       const income = parseFloat(incomeRes.rows[0].total) || 0
       const revenue = parseFloat(engagementFinRes.rows[0].revenue) || 0
       const paid = parseFloat(engagementFinRes.rows[0].paid) || 0
-      const collectionRate = revenue > 0 ? Math.round((paid / revenue) * 100) : 0
+      const collectionRate = revenue > 0 ? Math.round((paid / revenue) * 100) : null
 
       // 4. Enforcement stats
       const enforcementTotalRes = await query(
@@ -1227,60 +1566,23 @@ reportsRouter.get(
       const enforcementTotal = parseInt(enforcementTotalRes.rows[0].count) || 0
       const enforcementCollected = parseFloat(enforcementCollectedRes.rows[0].total) || 0
 
-      // 5. Employees list
-      const employeesRes = await query(
-        `
-        SELECT 
-          emp.id,
-          emp.name,
-          COALESCE((SELECT COUNT(*) FROM cases c JOIN users u ON c.responsible_user_id = u.id WHERE u.employee_id = emp.id AND c.company_id = emp.company_id), 0) as cases_count,
-          COALESCE((SELECT COUNT(*) FROM sessions s JOIN users u ON s.responsible_user_id = u.id WHERE u.employee_id = emp.id AND s.company_id = emp.company_id), 0) as sessions_count,
-          COALESCE((SELECT COUNT(*) FROM tasks_v2 t JOIN users u ON t.responsible_user_id = u.id WHERE u.employee_id = emp.id AND t.company_id = emp.company_id), 0) as tasks_count
-        FROM employees emp
-        WHERE emp.company_id = $1 AND emp.status = 'active'
-      `,
-        [companyId]
-      )
-
-      const employeesList = employeesRes.rows.map((row: any) => {
-        const casesCount = parseInt(row.cases_count) || 0
-        const sessionsCount = parseInt(row.sessions_count) || 0
-        const tasksCount = parseInt(row.tasks_count) || 0
-        const memosCount = 0
-
-        const casesScore = casesCount * 2
-        const sessionsScore = sessionsCount * 1.5
-        const tasksScore = tasksCount * 0.8
-        const rawScore = (casesScore + sessionsScore + tasksScore) / 5
-        const score = Math.min(10, Math.max(1, Math.round(rawScore * 10) / 10 || 1))
-
-        let level = 'منخفض'
-        if (score >= 8) level = 'عالي الأداء'
-        else if (score >= 5) level = 'متوسط'
-
-        return {
-          name: row.name,
-          casesCount,
-          sessionsCount,
-          tasksCount,
-          memosCount,
-          score,
-          level
-        }
-      })
-
+      const employees=(await query(`SELECT e.id,e.name,e.job_title AS title,u.id AS user_id
+        FROM employees e LEFT JOIN users u ON u.employee_id=e.id AND u.company_id=e.company_id
+        WHERE e.company_id=$1 AND e.status='active'`,[companyId])).rows
+      const employeesList=Array.from(new Set(employees.map((e:any)=>e.id))).map(id=>{
+        const users=employees.filter((e:any)=>e.id===id)
+        const userIds=new Set(users.map((e:any)=>e.user_id).filter(Boolean))
+        return {id,name:users[0].name,title:users[0].title,...employeeMetrics(tasks.filter((t:any)=>userIds.has(t.responsible_user_id)))}
+      }).sort((a,b)=>b.score-a.score)
       res.json({
         cases: {
-          winRate,
-          won,
-          lost
-        },
-        tasks: {
-          completionRate,
-          completed,
-          pending
-        },
-        finances: {
+        total: stats.totalCases,active:stats.pendingCases,closed:stats.closedCases,
+        won:stats.fullWinCases+stats.dismissedCases,lost:stats.lostCases,
+        winRate:stats.successRate,lossRate:stats.lossRate,partial:stats.partialWinCases,settled:stats.settledCases
+      },
+      tasks:taskMetrics(tasks),
+      memoranda:{submitted,drafts:memoRows.length-submitted},
+              finances: {
           collectionRate,
           income
         },
@@ -2140,145 +2442,7 @@ reportsRouter.get(
   requirePermission('export_reports'),
   async (req: Request, res: Response) => {
     try {
-      const companyId = getCompanyId(req)
-      const { from, to, court, caseType, lawyerId, clientRole } = req.query
-
-      const conditions: string[] = ['c.company_id = $1']
-      const params: any[] = [companyId]
-
-      if (from) {
-        params.push(from)
-        conditions.push(`c.registration_date >= $${params.length}`)
-      }
-      if (to) {
-        params.push(to)
-        conditions.push(`c.registration_date <= $${params.length}`)
-      }
-      if (court) {
-        params.push(court)
-        conditions.push(`c.court = $${params.length}`)
-      }
-      if (caseType) {
-        params.push(caseType)
-        conditions.push(`c.case_type = $${params.length}`)
-      }
-      if (lawyerId) {
-        params.push(lawyerId)
-        conditions.push(`c.responsible_user_id = $${params.length}`)
-      }
-      if (clientRole && clientRole !== 'الكل') {
-        params.push(clientRole)
-        conditions.push(
-          `(c.client_role = $${params.length} OR (c.client_role ILIKE '%' || $${params.length} || '%'))`
-        )
-      }
-
-      const whereClause = conditions.join(' AND ')
-
-      const statsSql = `
-        WITH latest_judgments AS (
-          SELECT j1.case_id, j1.favor, j1.notes, j1.judgment_date
-          FROM judgments j1
-          INNER JOIN (
-            SELECT case_id, MAX(judgment_date) as max_date
-            FROM judgments
-            WHERE company_id = $1
-            GROUP BY case_id
-          ) j2 ON j1.case_id = j2.case_id AND j1.judgment_date = j2.max_date
-          WHERE j1.company_id = $1
-          GROUP BY j1.case_id, j1.favor, j1.notes, j1.judgment_date
-        ),
-        effective_cases AS (
-          SELECT 
-            c.*,
-            j.judgment_date,
-            COALESCE(
-              NULLIF(c.final_outcome, 'pending'),
-              CASE 
-                WHEN j.favor ILIKE '%ضد%' OR j.favor ILIKE '%خصم%' THEN 'lost'
-                WHEN j.favor ILIKE '%جزئي%' OR j.favor ILIKE '%شبه كلي%' THEN 'partial_win'
-                WHEN j.favor ILIKE '%صلح%' OR j.favor ILIKE '%تسوية%' THEN 'settled'
-                WHEN j.favor ILIKE '%لصالح%' OR j.favor ILIKE '%للموكل%' OR (j.favor ILIKE '%الموكل%' AND j.favor NOT ILIKE '%ضد%')
-                  THEN (CASE WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed' ELSE 'full_win' END)
-                WHEN c.status IN ('منتهية', 'مغلقة', 'بانتظار التنفيذ', 'محكومة', 'محكومة بحكم نهائي')
-                  THEN (CASE WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed' ELSE 'full_win' END)
-                ELSE 'pending'
-              END
-            ) AS eff_outcome,
-            COALESCE(NULLIF(c.claimed_amount, 0), c.contract_amount, 0) AS eff_claimed,
-            COALESCE(
-              NULLIF(c.awarded_amount, 0),
-              CASE 
-                WHEN j.favor ILIKE '%لصالح%' OR j.favor ILIKE '%للموكل%' OR c.status IN ('منتهية', 'مغلقة', 'بانتظار التنفيذ')
-                  THEN COALESCE(NULLIF(c.claimed_amount, 0), c.contract_amount, 0)
-                ELSE 0
-              END
-            ) AS eff_awarded
-          FROM cases c
-          LEFT JOIN latest_judgments j ON j.case_id = c.id
-          WHERE ${whereClause}
-        )
-        SELECT 
-          COUNT(*) as total_cases,
-          COUNT(CASE WHEN eff_outcome = 'full_win' THEN 1 END) as full_win,
-          COUNT(CASE WHEN eff_outcome = 'dismissed' THEN 1 END) as dismissed,
-          COUNT(CASE WHEN eff_outcome = 'settled' THEN 1 END) as settled,
-          COUNT(CASE WHEN eff_outcome = 'partial_win' THEN 1 END) as partial_win,
-          COUNT(CASE WHEN eff_outcome = 'lost' THEN 1 END) as lost,
-          COUNT(CASE WHEN eff_outcome = 'pending' OR eff_outcome IS NULL THEN 1 END) as pending,
-          COALESCE(SUM(eff_claimed), 0) as total_claimed,
-          COALESCE(SUM(eff_awarded), 0) as total_awarded,
-          AVG(
-            CASE 
-              WHEN judgment_date IS NOT NULL AND registration_date IS NOT NULL 
-              THEN (judgment_date - registration_date)
-              ELSE NULL 
-            END
-          ) as avg_duration_days
-        FROM effective_cases
-      `
-
-      const result = await query(statsSql, params)
-      const r = result.rows[0]
-
-      const fullWin = parseInt(r.full_win) || 0
-      const dismissed = parseInt(r.dismissed) || 0
-      const settled = parseInt(r.settled) || 0
-      const partialWin = parseInt(r.partial_win) || 0
-      const lost = parseInt(r.lost) || 0
-      const pending = parseInt(r.pending) || 0
-      const totalCases = parseInt(r.total_cases) || 0
-      const closedCases = fullWin + dismissed + settled + partialWin + lost
-
-      // Weighted success rate: Full Win & Dismissed = 100%, Settled = 75%, Partial = 50%
-      const weightedSuccessPoints = fullWin + dismissed + settled * 0.75 + partialWin * 0.5
-      const successRate =
-        closedCases > 0 ? Math.round((weightedSuccessPoints / closedCases) * 1000) / 10 : 0
-      const pureWinRate =
-        closedCases > 0 ? Math.round(((fullWin + dismissed) / closedCases) * 1000) / 10 : 0
-
-      const totalClaimed = parseFloat(r.total_claimed) || 0
-      const totalAwarded = parseFloat(r.total_awarded) || 0
-      const financialRecoveryRate =
-        totalClaimed > 0 ? Math.round((totalAwarded / totalClaimed) * 1000) / 10 : 0
-      const avgDurationDays = r.avg_duration_days ? Math.round(parseFloat(r.avg_duration_days)) : 0
-
-      res.json({
-        totalCases,
-        closedCases,
-        pendingCases: pending,
-        fullWinCases: fullWin,
-        dismissedCases: dismissed,
-        settledCases: settled,
-        partialWinCases: partialWin,
-        lostCases: lost,
-        successRate,
-        pureWinRate,
-        avgDurationDays,
-        totalClaimedAmount: totalClaimed,
-        totalAwardedAmount: totalAwarded,
-        financialRecoveryRate
-      })
+      res.json((await readCaseMetrics(getCompanyId(req),req.query)).stats)
     } catch (err) {
       console.error('[REPORTS] case-success-stats error:', err)
       res.status(500).json({ error: 'فشل جلب إحصائيات نجاح القضايا' })
@@ -2291,131 +2455,7 @@ reportsRouter.get(
   requirePermission('export_reports'),
   async (req: Request, res: Response) => {
     try {
-      const companyId = getCompanyId(req)
-      const { from, to, court } = req.query
-
-      const conditions: string[] = ['c.company_id = $1']
-      const params: any[] = [companyId]
-
-      if (from) {
-        params.push(from)
-        conditions.push(`c.registration_date >= $${params.length}`)
-      }
-      if (to) {
-        params.push(to)
-        conditions.push(`c.registration_date <= $${params.length}`)
-      }
-      if (court) {
-        params.push(court)
-        conditions.push(`c.court = $${params.length}`)
-      }
-
-      const whereClause = conditions.join(' AND ')
-
-      const baseCte = `
-        WITH latest_judgments AS (
-          SELECT j1.case_id, j1.favor, j1.notes, j1.judgment_date
-          FROM judgments j1
-          INNER JOIN (
-            SELECT case_id, MAX(judgment_date) as max_date
-            FROM judgments
-            WHERE company_id = $1
-            GROUP BY case_id
-          ) j2 ON j1.case_id = j2.case_id AND j1.judgment_date = j2.max_date
-          WHERE j1.company_id = $1
-          GROUP BY j1.case_id, j1.favor, j1.notes, j1.judgment_date
-        ),
-        effective_cases AS (
-          SELECT 
-            c.*,
-            j.judgment_date,
-            COALESCE(
-              NULLIF(c.final_outcome, 'pending'),
-              CASE 
-                WHEN j.favor ILIKE '%ضد%' OR j.favor ILIKE '%خصم%' THEN 'lost'
-                WHEN j.favor ILIKE '%جزئي%' OR j.favor ILIKE '%شبه كلي%' THEN 'partial_win'
-                WHEN j.favor ILIKE '%صلح%' OR j.favor ILIKE '%تسوية%' THEN 'settled'
-                WHEN j.favor ILIKE '%لصالح%' OR j.favor ILIKE '%للموكل%' OR (j.favor ILIKE '%الموكل%' AND j.favor NOT ILIKE '%ضد%')
-                  THEN (CASE WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed' ELSE 'full_win' END)
-                WHEN c.status IN ('منتهية', 'مغلقة', 'بانتظار التنفيذ', 'محكومة', 'محكومة بحكم نهائي')
-                  THEN (CASE WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed' ELSE 'full_win' END)
-                ELSE 'pending'
-              END
-            ) AS eff_outcome
-          FROM cases c
-          LEFT JOIN latest_judgments j ON j.case_id = c.id
-          WHERE ${whereClause}
-        )
-      `
-
-      // 1. By Client Role
-      const roleRes = await query(
-        `${baseCte}
-         SELECT 
-           COALESCE(c.client_role, 'غير محدد') as role,
-           COUNT(*) as total,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed') THEN 1 END) as pure_win,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed', 'settled', 'partial_win') THEN 1 END) as total_success,
-           COUNT(CASE WHEN eff_outcome = 'lost' THEN 1 END) as lost
-         FROM effective_cases c
-         GROUP BY COALESCE(c.client_role, 'غير محدد')
-         ORDER BY total DESC`,
-        params
-      )
-
-      // 2. By Case Type
-      const typeRes = await query(
-        `${baseCte}
-         SELECT 
-           COALESCE(c.case_type, 'أخرى') as case_type,
-           COUNT(*) as total,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed') THEN 1 END) as pure_win,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed', 'settled', 'partial_win') THEN 1 END) as total_success,
-           COUNT(CASE WHEN eff_outcome = 'lost' THEN 1 END) as lost
-         FROM effective_cases c
-         GROUP BY COALESCE(c.case_type, 'أخرى')
-         ORDER BY total DESC`,
-        params
-      )
-
-      // 3. By Lawyer
-      const lawyerRes = await query(
-        `${baseCte}
-         SELECT 
-           COALESCE(u.full_name, u.username, 'غير مسند') as lawyer_name,
-           c.responsible_user_id as lawyer_id,
-           COUNT(*) as total,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed') THEN 1 END) as pure_win,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed', 'settled', 'partial_win') THEN 1 END) as total_success,
-           COUNT(CASE WHEN eff_outcome = 'lost' THEN 1 END) as lost
-         FROM effective_cases c
-         LEFT JOIN users u ON u.id = c.responsible_user_id
-         GROUP BY c.responsible_user_id, COALESCE(u.full_name, u.username, 'غير مسند')
-         ORDER BY total DESC`,
-        params
-      )
-
-      // 4. By Quarter (Time Trend)
-      const trendRes = await query(
-        `${baseCte}
-         SELECT 
-           TO_CHAR(COALESCE(c.judgment_date, c.registration_date), 'YYYY-"Q"Q') as period,
-           COUNT(*) as total,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed') THEN 1 END) as pure_win,
-           COUNT(CASE WHEN eff_outcome IN ('full_win', 'dismissed', 'settled', 'partial_win') THEN 1 END) as total_success
-         FROM effective_cases c
-         WHERE eff_outcome != 'pending' OR c.status IN ('منتهية', 'مغلقة', 'محكومة', 'محكومة بحكم نهائي')
-         GROUP BY TO_CHAR(COALESCE(c.judgment_date, c.registration_date), 'YYYY-"Q"Q')
-         ORDER BY period ASC`,
-        params
-      )
-
-      res.json({
-        byClientRole: roleRes.rows,
-        byCaseType: typeRes.rows,
-        byLawyer: lawyerRes.rows,
-        byQuarter: trendRes.rows
-      })
+      res.json((await readCaseMetrics(getCompanyId(req),req.query)).breakdown)
     } catch (err) {
       console.error('[REPORTS] case-success-breakdown error:', err)
       res.status(500).json({ error: 'فشل جلب تفاصيل نجاح القضايا' })
@@ -2428,72 +2468,7 @@ reportsRouter.get(
   requirePermission('export_reports'),
   async (req: Request, res: Response) => {
     try {
-      const companyId = getCompanyId(req)
-      const { from, to } = req.query
-
-      const conditions: string[] = ['c.company_id = $1']
-      const params: any[] = [companyId]
-
-      if (from) {
-        params.push(from)
-        conditions.push(`c.registration_date >= $${params.length}`)
-      }
-      if (to) {
-        params.push(to)
-        conditions.push(`c.registration_date <= $${params.length}`)
-      }
-
-      const whereClause = conditions.join(' AND ')
-
-      const failureSql = `
-        WITH latest_judgments AS (
-          SELECT j1.case_id, j1.favor, j1.notes, j1.judgment_date
-          FROM judgments j1
-          INNER JOIN (
-            SELECT case_id, MAX(judgment_date) as max_date
-            FROM judgments
-            WHERE company_id = $1
-            GROUP BY case_id
-          ) j2 ON j1.case_id = j2.case_id AND j1.judgment_date = j2.max_date
-          WHERE j1.company_id = $1
-          GROUP BY j1.case_id, j1.favor, j1.notes, j1.judgment_date
-        ),
-        effective_cases AS (
-          SELECT 
-            c.*,
-            COALESCE(
-              NULLIF(c.final_outcome, 'pending'),
-              CASE 
-                WHEN j.favor ILIKE '%ضد%' OR j.favor ILIKE '%خصم%' THEN 'lost'
-                WHEN j.favor ILIKE '%جزئي%' OR j.favor ILIKE '%شبه كلي%' THEN 'partial_win'
-                WHEN j.favor ILIKE '%صلح%' OR j.favor ILIKE '%تسوية%' THEN 'settled'
-                WHEN j.favor ILIKE '%لصالح%' OR j.favor ILIKE '%للموكل%' OR (j.favor ILIKE '%الموكل%' AND j.favor NOT ILIKE '%ضد%')
-                  THEN (CASE WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed' ELSE 'full_win' END)
-                WHEN c.status IN ('منتهية', 'مغلقة', 'بانتظار التنفيذ', 'محكومة', 'محكومة بحكم نهائي')
-                  THEN (CASE WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed' ELSE 'full_win' END)
-                ELSE 'pending'
-              END
-            ) AS eff_outcome,
-            COALESCE(NULLIF(TRIM(c.failure_reason), ''), NULLIF(TRIM(j.notes), ''), 'أسباب موضوعية / حكم ضد الموكل') AS eff_failure_reason
-          FROM cases c
-          LEFT JOIN latest_judgments j ON j.case_id = c.id
-          WHERE ${whereClause}
-        )
-        SELECT 
-          COALESCE(NULLIF(TRIM(eff_failure_reason), ''), 'أسباب موضوعية / أخرى') as reason,
-          COUNT(*) as count,
-          ROUND((COUNT(*) * 100.0 / NULLIF(SUM(COUNT(*)) OVER(), 0)), 1) as percentage
-        FROM effective_cases
-        WHERE eff_outcome = 'lost'
-        GROUP BY COALESCE(NULLIF(TRIM(eff_failure_reason), ''), 'أسباب موضوعية / أخرى')
-        ORDER BY count DESC
-      `
-
-      const result = await query(failureSql, params)
-      res.json({
-        totalLostCases: result.rows.reduce((acc: number, r: any) => acc + parseInt(r.count), 0),
-        reasons: result.rows
-      })
+      res.json((await readCaseMetrics(getCompanyId(req),req.query)).failure)
     } catch (err) {
       console.error('[REPORTS] case-failure-analysis error:', err)
       res.status(500).json({ error: 'فشل جلب تحليل أسباب الإخفاق' })
@@ -2510,351 +2485,7 @@ reportsRouter.get(
   async (req: Request, res: Response) => {
     try {
       const companyId = getCompanyId(req)
-      const {
-        page = '1',
-        pageSize = '50',
-        caseId,
-        clientId,
-        lawyerId,
-        favor,
-        judgmentType,
-        from,
-        to,
-        q
-      } = req.query
-
-      const limit = Math.min(Math.max(parseInt(pageSize as string) || 50, 1), 500)
-      const offset = (Math.max(parseInt(page as string) || 1, 1) - 1) * limit
-
-      let whereSql = 'WHERE j.company_id = $1'
-      const params: any[] = [companyId]
-      let paramIndex = 2
-
-      if (caseId) {
-        whereSql += ` AND j.case_id = $${paramIndex++}`
-        params.push(caseId)
-      }
-      if (clientId) {
-        whereSql += ` AND c.client_id = $${paramIndex++}`
-        params.push(clientId)
-      }
-      if (lawyerId) {
-        whereSql += ` AND c.responsible_user_id = $${paramIndex++}`
-        params.push(lawyerId)
-      }
-      if (favor) {
-        whereSql += ` AND (j.favor = $${paramIndex} OR j.favor ILIKE $${paramIndex})`
-        params.push(`%${favor}%`)
-        paramIndex++
-      }
-      if (judgmentType) {
-        whereSql += ` AND (j.type = $${paramIndex} OR j.judgment_type = $${paramIndex})`
-        params.push(judgmentType)
-        paramIndex++
-      }
-      if (from) {
-        whereSql += ` AND j.judgment_date >= $${paramIndex++}`
-        params.push(from)
-      }
-      if (to) {
-        whereSql += ` AND j.judgment_date <= $${paramIndex++}`
-        params.push(to)
-      }
-      if (q) {
-        whereSql += ` AND (j.judgment_number ILIKE $${paramIndex} OR c.case_number ILIKE $${paramIndex} OR cl.name ILIKE $${paramIndex} OR c.court ILIKE $${paramIndex})`
-        params.push(`%${q}%`)
-        paramIndex++
-      }
-
-      const querySql = `
-        SELECT
-          j.*,
-          COALESCE(j.type, j.judgment_type) as type,
-          COALESCE(j.favor, 'غير محدد') as favor,
-          c.case_number,
-          c.case_type,
-          c.court,
-          c.client_role,
-          c.opponent_name,
-          cl.name as client_name
-        FROM judgments j
-        JOIN cases c ON j.case_id = c.id AND c.company_id = $1
-        LEFT JOIN clients cl ON c.client_id = cl.id AND cl.company_id = $1
-        ${whereSql}
-        ORDER BY j.judgment_date DESC, j.created_at DESC, j.id DESC
-      `
-      const rowsRes = await query(querySql, params)
-      const rawRows = rowsRes.rows
-
-      const sanitizeDeedNumber = (val: any) => {
-        if (!val) return { isRegistered: false, display: 'غير مسجل', raw: '' }
-        const s = String(val).trim()
-        if (
-          !s ||
-          s === '---' ||
-          s === '-' ||
-          s === 'غير مسجل' ||
-          s === 'غير محدد' ||
-          /^0+$/.test(s)
-        ) {
-          return { isRegistered: false, display: 'غير مسجل', raw: s }
-        }
-        return { isRegistered: true, display: s, raw: s }
-      }
-
-      const normalizeStage = (t: string) => {
-        const s = String(t || '').trim()
-        if (s.includes('ابتدائي')) return 'ابتدائي'
-        if (s.includes('استئناف')) return 'استئناف'
-        if (s.includes('عليا') || s.includes('تمييز')) return 'عليا'
-        if (s.includes('قطعي') || s.includes('نهائي')) return 'قطعي'
-        return s || 'غير محدد'
-      }
-
-      for (const r of rawRows) {
-        const deed = sanitizeDeedNumber(r.judgment_number)
-        r.deed_info = deed
-        r.display_judgment_number = deed.display
-        r.is_deed_registered = deed.isRegistered
-        r.normalized_stage = normalizeStage(r.type)
-
-        const plaintiffName =
-          r.client_role === 'مدعى عليه'
-            ? r.opponent_name || 'غير محدد'
-            : r.client_name || 'غير محدد'
-        const defendantName =
-          r.client_role === 'مدعى عليه'
-            ? r.client_name || 'غير محدد'
-            : r.opponent_name || 'غير محدد'
-        r.plaintiff_name = plaintiffName
-        r.defendant_name = defendantName
-
-        if (!r.objection_deadline) {
-          r.display_objection_deadline =
-            r.normalized_stage === 'قطعي' ? 'حكم قطعي / نهائي' : 'غير محدد'
-        } else {
-          r.display_objection_deadline = r.objection_deadline
-        }
-      }
-
-      // Conservative Deduplication: group by (case_id, judgment_date, normalized_stage)
-      const groups = new Map<string, any[]>()
-      for (const r of rawRows) {
-        const gKey = `${r.case_id}__${r.judgment_date || ''}__${r.normalized_stage}`
-        if (!groups.has(gKey)) groups.set(gKey, [])
-        groups.get(gKey)!.push(r)
-      }
-
-      const uniqueRows: any[] = []
-      const excludedDuplicates: any[] = []
-
-      for (const [_, gList] of groups.entries()) {
-        if (gList.length === 1) {
-          uniqueRows.push(gList[0])
-        } else {
-          gList.sort((a, b) => {
-            if (a.is_deed_registered && !b.is_deed_registered) return -1
-            if (!a.is_deed_registered && b.is_deed_registered) return 1
-            const timeA = new Date(a.created_at || a.judgment_date || 0).getTime()
-            const timeB = new Date(b.created_at || b.judgment_date || 0).getTime()
-            return timeB - timeA
-          })
-          uniqueRows.push(gList[0])
-          for (let i = 1; i < gList.length; i++) {
-            excludedDuplicates.push({
-              duplicateId: gList[i].id,
-              primaryId: gList[0].id,
-              caseNumber: gList[i].case_number,
-              judgmentDate: gList[i].judgment_date,
-              stage: gList[i].normalized_stage,
-              reason: 'تطابق في القضية والتاريخ والمرحلة القضائية'
-            })
-          }
-        }
-      }
-
-      uniqueRows.sort((a, b) => {
-        const cmpDate = String(b.judgment_date || '').localeCompare(String(a.judgment_date || ''))
-        if (cmpDate !== 0) return cmpDate
-        return String(b.created_at || '').localeCompare(String(a.created_at || ''))
-      })
-
-      // KPIs
-      const uniqueCaseIds = new Set(uniqueRows.map((r) => r.case_id))
-      const preliminaryCount = uniqueRows.filter((r) => r.normalized_stage === 'ابتدائي').length
-      const appealCount = uniqueRows.filter((r) => r.normalized_stage === 'استئناف').length
-      const finalCount = uniqueRows.filter(
-        (r) => r.normalized_stage === 'قطعي' || r.normalized_stage.includes('نهائي')
-      ).length
-      const otherStagesCount = uniqueRows.length - (preliminaryCount + appealCount + finalCount)
-      const unregisteredDeedsCount = uniqueRows.filter((r) => !r.is_deed_registered).length
-
-      const inFavor = uniqueRows.filter(
-        (r) => r.favor?.includes('لصالح') || r.favor?.includes('للموكل') || r.favor?.includes('كلي')
-      ).length
-      const against = uniqueRows.filter(
-        (r) => r.favor?.includes('ضد') || r.favor?.includes('خصم')
-      ).length
-      const settlement = uniqueRows.filter(
-        (r) => r.favor?.includes('صلح') || r.favor?.includes('تسوية')
-      ).length
-      const partial = uniqueRows.filter(
-        (r) => r.favor?.includes('شبه') || r.favor?.includes('جزئي')
-      ).length
-      const unassigned = uniqueRows.filter((r) => !r.favor || r.favor === 'غير محدد').length
-      const decided = inFavor + against
-      const winRate = decided > 0 ? Math.round((inFavor / decided) * 100) : 0
-
-      // Analytical summary: court & case type distributions
-      const courtCounts: Record<string, number> = {}
-      for (const r of uniqueRows) {
-        const c = r.court || 'غير محدد'
-        courtCounts[c] = (courtCounts[c] || 0) + 1
-      }
-      const byCourt = Object.entries(courtCounts)
-        .map(([court, count]) => ({
-          court,
-          count,
-          percentage: Math.round((count / (uniqueRows.length || 1)) * 100)
-        }))
-        .sort((a, b) => b.count - a.count)
-
-      const caseTypeCounts: Record<string, number> = {}
-      for (const r of uniqueRows) {
-        const ct = r.case_type || 'أخرى'
-        caseTypeCounts[ct] = (caseTypeCounts[ct] || 0) + 1
-      }
-      const byCaseType = Object.entries(caseTypeCounts)
-        .map(([caseType, count]) => ({
-          caseType,
-          count,
-          percentage: Math.round((count / (uniqueRows.length || 1)) * 100)
-        }))
-        .sort((a, b) => b.count - a.count)
-
-      // Case Groups (by_case mode)
-      const caseJudgmentMap = new Map<string, any[]>()
-      for (const r of uniqueRows) {
-        if (!caseJudgmentMap.has(r.case_id)) caseJudgmentMap.set(r.case_id, [])
-        caseJudgmentMap.get(r.case_id)!.push(r)
-      }
-
-      const multiJudgmentCases: any[] = []
-      const caseGroups: any[] = []
-
-      for (const [cId, jList] of caseJudgmentMap.entries()) {
-        jList.sort((a, b) =>
-          String(a.judgment_date || '').localeCompare(String(b.judgment_date || ''))
-        )
-        const base = jList[0]
-        const latest = jList[jList.length - 1]
-
-        const caseObj = {
-          case_id: cId,
-          case_number: base.case_number,
-          court: base.court,
-          case_type: base.case_type,
-          client_name: base.client_name,
-          plaintiff_name: base.plaintiff_name,
-          defendant_name: base.defendant_name,
-          judgments_count: jList.length,
-          latest_judgment_date: latest.judgment_date,
-          latest_favor: latest.favor,
-          latest_stage: latest.normalized_stage,
-          is_multi_stage: jList.length > 1,
-          timeline: jList.map((j) => ({
-            id: j.id,
-            stage: j.normalized_stage,
-            raw_type: j.type,
-            judgment_date: j.judgment_date,
-            judgment_date_hijri: j.judgment_date_hijri,
-            display_judgment_number: j.display_judgment_number,
-            is_deed_registered: j.is_deed_registered,
-            favor: j.favor,
-            objection_deadline: j.display_objection_deadline,
-            notes: j.notes
-          }))
-        }
-
-        caseGroups.push(caseObj)
-        if (jList.length > 1) {
-          multiJudgmentCases.push({
-            caseNumber: base.case_number,
-            court: base.court,
-            judgmentsCount: jList.length,
-            stages: jList.map((j) => j.normalized_stage).join(' ← ')
-          })
-        }
-      }
-
-      caseGroups.sort((a, b) =>
-        String(b.latest_judgment_date || '').localeCompare(String(a.latest_judgment_date || ''))
-      )
-
-      const viewMode = req.query.viewMode === 'by_case' ? 'by_case' : 'by_judgment'
-      let pagedRows: any[] = []
-      let pagedCaseGroups: any[] = []
-      let totalItems = 0
-
-      if (viewMode === 'by_case') {
-        totalItems = caseGroups.length
-        pagedCaseGroups = caseGroups.slice(offset, offset + limit)
-        pagedRows = pagedCaseGroups
-      } else {
-        totalItems = uniqueRows.length
-        pagedRows = uniqueRows.slice(offset, offset + limit)
-      }
-
-      res.json({
-        viewMode,
-        rows: pagedRows,
-        caseGroups: pagedCaseGroups,
-        allUniqueRows: uniqueRows,
-        allCaseGroups: caseGroups,
-        pageInfo: {
-          page: Math.max(parseInt(page as string) || 1, 1),
-          pageSize: limit,
-          totalRows: totalItems,
-          uniqueJudgmentsTotal: uniqueRows.length,
-          uniqueCasesTotal: uniqueCaseIds.size,
-          rawRecordsTotal: rawRows.length
-        },
-        stats: {
-          total: uniqueRows.length,
-          rawTotal: rawRows.length,
-          uniqueCases: uniqueCaseIds.size,
-          preliminaryCount,
-          appealCount,
-          finalCount,
-          otherStagesCount,
-          excludedDuplicatesCount: excludedDuplicates.length,
-          unregisteredDeedsCount,
-          inFavor,
-          against,
-          settlement,
-          partial,
-          unassigned,
-          winRate,
-          byCourt: byCourt.slice(0, 8)
-        },
-        analyticalSummary: {
-          casesByCourt: byCourt,
-          casesByType: byCaseType,
-          stagesDistribution: {
-            preliminary: preliminaryCount,
-            appeal: appealCount,
-            final: finalCount,
-            other: otherStagesCount
-          },
-          multiJudgmentCasesCount: multiJudgmentCases.length,
-          multiJudgmentCasesList: multiJudgmentCases,
-          unregisteredDeedsCount,
-          deedComplianceRate:
-            uniqueRows.length > 0
-              ? Math.round(((uniqueRows.length - unregisteredDeedsCount) / uniqueRows.length) * 100)
-              : 100
-        }
-      })
+      res.json(await judgmentData(companyId,req.query))
     } catch (err) {
       console.error('[REPORTS] judgments error:', err)
       res.status(500).json({ error: 'فشل جلب تقرير الأحكام القضائية' })

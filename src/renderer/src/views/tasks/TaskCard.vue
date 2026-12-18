@@ -1,7 +1,7 @@
 <template>
-  <v-hover v-slot="{ isHovering, props }">
+  <v-hover v-slot="{ isHovering, props: hoverProps }">
     <v-card
-      v-bind="props"
+      v-bind="hoverProps"
       elevation="0"
       class="rounded-xl mb-4 pa-5 glass-card border transition-premium position-relative premium-hover glass-card"
       :class="{ 'border-accent shadow-premium': isHovering }"
@@ -156,7 +156,7 @@
 <script setup lang="ts">
 import LucideIcon from '../../components/common/LucideIcon.vue'
 
-const props = defineProps({
+defineProps({
   task: { type: Object, required: true },
   canCancel: { type: Boolean, default: false },
   canClose: { type: Boolean, default: false },

@@ -155,7 +155,13 @@ casesRouter.get('/count', requirePermission('view_cases'), async (req: Request, 
     const params: any[] = [companyId]
     let paramIndex = 2
 
-    if (status && status !== 'الكل') {
+    if(status==='نشطة'||status==='active'){
+      whereClause+=` AND NOT COALESCE(c.is_archived,false) AND c.status NOT IN ('معلقة','كأن لم تكن')
+        AND c.status !~ 'منتهي|مغلق|مؤرشف|لم تكن|قطعي|تنفيذ|مشطوب'
+        AND NOT (c.status LIKE '%محكوم%' AND c.status NOT LIKE '%غير نهائي%')`
+    } else if(status==='report_decided'){
+      whereClause+=" AND trim(c.final_outcome) IN ('full_win','dismissed','settled','partial_win','lost')"
+    } else if (status && status !== 'الكل') {
       whereClause += ` AND c.status = $${paramIndex++}`
       params.push(status)
     }
@@ -517,6 +523,9 @@ casesRouter.put('/:id', requirePermission('edit_cases'), async (req: Request, re
     const id = req.params.id
     const caseData = req.body
 
+    if (caseData.final_outcome != null && !['pending','full_win','partial_win','dismissed','settled','lost'].includes(caseData.final_outcome)) {
+      return res.status(400).json({ error: 'نتيجة القضية غير معروفة' })
+    }
     const allowedFields = [
       'case_number',
       'client_id',
@@ -538,6 +547,7 @@ casesRouter.put('/:id', requirePermission('edit_cases'), async (req: Request, re
       'registration_date_hijri',
       'contract_date',
       'contract_amount',
+      'final_outcome',
       'client_role',
       'assessment',
       'client_requirement',

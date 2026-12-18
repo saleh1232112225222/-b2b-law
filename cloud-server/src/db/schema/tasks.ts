@@ -47,6 +47,7 @@ export const tasksV2 = pgTable('tasks_v2', {
 })
 
 export const taskAuditLog = pgTable('task_audit_log', {
+  legacyActorId: text('legacy_actor_id'),
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id').notNull(),
   taskId: uuid('task_id')

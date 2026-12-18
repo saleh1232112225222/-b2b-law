@@ -3,6 +3,8 @@ import { query, getClient } from '../db/connection'
 import { authMiddleware } from '../middleware/auth'
 import { getCompanyId } from '../middleware/tenant'
 
+class AuditImportConflict extends Error {}
+
 export const systemRouter = Router()
 
 systemRouter.use(authMiddleware)
@@ -297,6 +299,11 @@ systemRouter.post(
           rows = []
         }
 
+        if (table === 'task_audit_log') {
+          rows = rows.map(({ legacy_actor_id, ...event }) => ({
+            ...event, actor_user_id: event.actor_user_id ?? legacy_actor_id ?? null
+          }))
+        }
         const prefix = firstTable ? '    ' : ',\n    '
         res.write(`${prefix}${JSON.stringify(table)}: ${JSON.stringify(rows)}`)
         firstTable = false
@@ -330,7 +337,12 @@ systemRouter.post(
       }
 
       const importMode = mode === 'replace' ? 'replace' : 'merge'
-      const counts: Record<string, { received: number; imported: number }> = {}
+      const counts: Record<string, { received: number; imported: number }> = Object.create(null)
+      const issues:Record<string,number> = Object.create(null)
+      const warn=(table:string,field:string,kind:string)=>{
+        const key=table+'.'+field+' / '+kind
+        issues[key]=(issues[key]||0)+1
+      }
       const importErrors: string[] = []
 
       // Build ID lookup from snapshot data for cross-referencing FKs within the file
@@ -437,6 +449,7 @@ systemRouter.post(
         return set
       }
 
+      let unchangedAudit = 0
       // Start transaction
       await client.query('BEGIN')
 
@@ -452,6 +465,9 @@ systemRouter.post(
         'accounts',
         'users',
         'clients',
+        'client_accounts',
+        'user_activity_logs',
+        'user_login_logs',
         'defendants',
         'legal_service_categories',
         'legal_service_types',
@@ -527,7 +543,8 @@ systemRouter.post(
         })
 
       for (const table of allSnapshotTables) {
-        if (!existingTables.has(table)) {
+        if (!existingTables.has(table) || !tableOrder.includes(table) || ['users','companies'].includes(table)) {
+          if(tables[table]?.length) warn(table,'*','جدول غير منقول أو محمي')
           counts[table] = { received: (tables[table] || []).length, imported: 0 }
           continue
         }
@@ -552,9 +569,11 @@ systemRouter.post(
                 [companyId, row.key, val]
               )
               await client.query('RELEASE firm_row')
+              await client.query('RELEASE SAVEPOINT firm_row')
               counts[table].imported++
             } catch (err: any) {
               await client.query('ROLLBACK TO firm_row')
+              await client.query('RELEASE SAVEPOINT firm_row')
               importErrors.push(`[ImportSnapshot] firm_data key ${row.key} failed: ${err.message}`)
             }
           }
@@ -573,8 +592,17 @@ systemRouter.post(
           colMap[r.column_name] = { type: r.data_type, nullable: r.is_nullable === 'YES' }
         }
 
+        if (!hasCompanyId) {
+          warn(table,'*','جدول عام خارج نطاق المكتب')
+          continue
+        }
         // If mode is replace, truncate all records for this company in this table
-        if (importMode === 'replace') {
+        if (importMode === 'replace' && table === 'tasks_v2') {
+          // Deleting tasks also deletes their audit history via ON DELETE CASCADE.
+          const history = await client.query('SELECT 1 FROM task_audit_log WHERE company_id=$1 LIMIT 1', [companyId])
+          if (history.rowCount) throw new AuditImportConflict('لا يمكن استبدال مهام لها سجل تدقيق. استخدم الدمج.')
+        }
+        if (importMode === 'replace' && table !== 'task_audit_log') {
           await client.query(`DELETE FROM ${table} WHERE company_id = $1`, [companyId])
           existingIds[table] = new Set() // Clear cache since it's truncated
         }
@@ -588,10 +616,19 @@ systemRouter.post(
 
         for (const row of rows) {
           if (hasCompanyId) row.company_id = companyId
-          if (!row.created_at && hasCreatedAt) row.created_at = new Date().toISOString()
+          if (table !== 'task_audit_log' && !row.created_at && hasCreatedAt) row.created_at = new Date().toISOString()
           if (hasUpdatedAt) row.updated_at = new Date().toISOString()
 
-          const keys = Object.keys(row).filter((k) => k in colMap)
+          if (table === 'task_audit_log') {
+            if (!colMap.legacy_actor_id) throw new AuditImportConflict('يلزم تطبيق تحديث قاعدة بيانات سجل التدقيق قبل الحقن.')
+            const actor = row.actor_user_id ?? row.legacy_actor_id ?? null
+            if (actor !== null && typeof actor !== 'string') throw new AuditImportConflict('معرّف صاحب سجل التدقيق غير صالح.')
+            const legacy = actor && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actor)
+            row.legacy_actor_id = legacy ? actor : null
+            row.actor_user_id = legacy ? null : actor
+          }
+          const keys = Object.keys(row).filter((k) => Object.prototype.hasOwnProperty.call(colMap,k))
+          for(const k of Object.keys(row)) if(!keys.includes(k) && row[k]!=null) warn(table,k,'حقل غير متاح في جدول الوجهة')
           const sanitized = keys.map((k) => {
             const val = row[k]
             const dtype = colMap[k].type
@@ -627,6 +664,35 @@ systemRouter.post(
             return val
           })
 
+          if (table === 'task_audit_log') {
+            const value = (key: string) => sanitized[keys.indexOf(key)]
+            if (!value('id') || !value('task_id') || !value('action_key')) {
+              throw new AuditImportConflict('أُلغي الحقن لوجود سجل تدقيق غير صالح.')
+            }
+            // Never route immutable events through the generic update or its duplicate-key fallback.
+            const cols = keys.map(k => `"${k}"`).join(', ')
+            const params = keys.map((_, i) => '$' + (i + 1))
+            const result = await client.query(
+              `INSERT INTO task_audit_log (${cols})
+               SELECT ${params.join(', ')} WHERE EXISTS (
+                 SELECT 1 FROM tasks_v2 WHERE id = ${params[keys.indexOf('task_id')]}
+                 AND company_id = ${params[keys.indexOf('company_id')]}
+               ) ON CONFLICT (id) DO NOTHING`, sanitized)
+            if (result.rowCount === 0) {
+              const same = keys.map((k,i) => `"${k}" IS NOT DISTINCT FROM ${params[i]}`).join(' AND ')
+              const match = await client.query(
+                `SELECT 1 FROM task_audit_log a WHERE ${same} AND EXISTS (
+                   SELECT 1 FROM tasks_v2 t WHERE t.id=a.task_id AND t.company_id=a.company_id
+                 ) FOR SHARE`, sanitized)
+              if (!match.rowCount) throw new AuditImportConflict('أُلغي الحقن لتعارض سجل تدقيق أو غياب مهمته في المكتب. لم تتغير البيانات.')
+              unchangedAudit++
+            } else {
+              counts[table].imported++
+              existingIds[table].add(String(value('id')))
+            }
+            continue
+          }
+
           // Validate foreign keys using local caches + snapshot cross-reference
           let skipRow = false
           for (const fk of fks) {
@@ -639,13 +705,14 @@ systemRouter.post(
                 // Also check if the referenced ID exists within the snapshot file itself
                 const refExistsInSnapshot =
                   snapshotRefIds[fk.referenced_table]?.has(String(val)) ?? false
-                if (!refExistsInDb && !refExistsInSnapshot) {
+                if (!refExistsInDb && (!refExistsInSnapshot || fk.referenced_table==='users')) {
                   // Referenced ID doesn't exist anywhere
                   const currentUserId = req.auth?.userId
-                  if (fk.referenced_table === 'users' && currentUserId) {
+                  if (fk.referenced_table === 'users' && currentUserId && ['created_by','updated_by'].includes(fk.source_column)) {
                     console.log(
                       `[ImportSnapshot] Re-assigning ${table}.${fk.source_column} from ${val} to current active user ${currentUserId}`
                     )
+                    warn(table,fk.source_column,'استبدال مرجع مستخدم مفقود بحساب المستورد')
                     sanitized[colIndex] = currentUserId
                   } else {
                     const isNullable = colMap[fk.source_column]?.nullable ?? true
@@ -653,11 +720,13 @@ systemRouter.post(
                       const msg = `[ImportSnapshot] Nullifying FK ${table}.${fk.source_column} = ${val} because referenced row in ${fk.referenced_table} is missing`
                       console.log(msg)
                       importErrors.push(msg)
+                      warn(table,fk.source_column,'مرجع اختياري مفقود')
                       sanitized[colIndex] = null
                     } else {
                       const msg = `[ImportSnapshot] Skipping row in ${table} because non-nullable FK ${fk.source_column} = ${val} references missing row in ${fk.referenced_table}`
                       console.log(msg)
                       importErrors.push(msg)
+                      warn(table,fk.source_column,'مرجع إلزامي مفقود')
                       skipRow = true
                       break
                     }
@@ -692,14 +761,15 @@ systemRouter.post(
               const exists = tableCache.has(String(sanitized[idIndex]))
 
               if (exists) {
-                const nonIdKeys = keys.filter((k) => k !== idField)
+                const nonIdKeys = keys.filter((k) => k !== idField && k !== 'company_id')
                 if (nonIdKeys.length > 0) {
                   const setClauses = nonIdKeys.map((k, i) => `"${k}" = $${i + 1}`).join(', ')
                   const setValues = nonIdKeys.map((k) => sanitized[keys.indexOf(k)])
-                  await client.query(
-                    `UPDATE "${table}" SET ${setClauses} WHERE "${idField}" = $${nonIdKeys.length + 1}`,
-                    [...setValues, sanitized[idIndex]]
+                  const update = await client.query(
+                    `UPDATE "${table}" SET ${setClauses} WHERE "${idField}" = $${nonIdKeys.length + 1} AND company_id = $${nonIdKeys.length + 2}`,
+                    [...setValues, sanitized[idIndex],companyId]
                   )
+                  if(update.rowCount!==1) throw new Error('تعذر مطابقة سجل واحد للمكتب الحالي')
                 }
               } else {
                 await client.query(
@@ -724,27 +794,29 @@ systemRouter.post(
             // Always rollback to savepoint FIRST to clear the aborted transaction state
             try {
               await client.query('ROLLBACK TO SAVEPOINT row_insert')
+              await client.query('RELEASE SAVEPOINT row_insert')
             } catch {
               // Savepoint might not exist if error happened before it was created
             }
 
             const errMsg: string = (err as Error).message || ''
             if (
-              errMsg.includes('duplicate key') &&
+              errMsg.includes('duplicate key') && hasCompanyId &&
               importMode === 'merge' &&
               idIndex >= 0 &&
               sanitized[idIndex]
             ) {
               try {
-                const nonIdKeys = keys.filter((k) => k !== idField)
+                const nonIdKeys = keys.filter((k) => k !== idField && k !== 'company_id')
                 if (nonIdKeys.length > 0) {
                   await client.query('SAVEPOINT row_update')
                   const setClauses = nonIdKeys.map((k, i) => `"${k}" = $${i + 1}`).join(', ')
                   const setValues = nonIdKeys.map((k) => sanitized[keys.indexOf(k)])
-                  await client.query(
-                    `UPDATE "${table}" SET ${setClauses} WHERE "${idField}" = $${nonIdKeys.length + 1}`,
-                    [...setValues, sanitized[idIndex]]
+                  const update = await client.query(
+                    `UPDATE "${table}" SET ${setClauses} WHERE "${idField}" = $${nonIdKeys.length + 1} AND company_id = $${nonIdKeys.length + 2}`,
+                    [...setValues, sanitized[idIndex],companyId]
                   )
+                  if(update.rowCount!==1) throw new Error('تعذر مطابقة سجل واحد للمكتب الحالي')
                   await client.query('RELEASE SAVEPOINT row_update')
                   counts[table].imported++
                   continue
@@ -752,13 +824,16 @@ systemRouter.post(
               } catch (updateErr) {
                 try {
                   await client.query('ROLLBACK TO SAVEPOINT row_update')
+                  await client.query('RELEASE SAVEPOINT row_update')
                 } catch {}
                 const fallbackMsg = `[ImportSnapshot] FAILED row in ${table} (UPDATE fallback also failed): ${(updateErr as Error).message}`
                 console.error(fallbackMsg)
+                warn(table,'*','تعارض لم يتم تحديثه')
                 importErrors.push(fallbackMsg)
               }
             } else {
               console.error(`[ImportSnapshot] SKIP row in ${table}: ${errMsg}`)
+              warn(table,'*','لم يقبل الخادم السجل')
               importErrors.push(errMsg)
             }
           }
@@ -797,13 +872,18 @@ systemRouter.post(
         )
       } catch {}
 
-      await client.query('COMMIT')
-      res.json({ success: true, counts, errors: importErrors })
+      const committed=await client.query('COMMIT')
+      if(committed.command!=='COMMIT') throw new Error('لم تثبت معاملة الاستيراد')
+      res.json({success:true,counts,unchangedAudit,issues,errors:importErrors.map(()=> 'تنبيه أثناء النقل')})
     } catch (err) {
       try {
         await client.query('ROLLBACK')
       } catch (e) {
         console.error('Error during rollback/reset origin:', e)
+      }
+      if (err instanceof AuditImportConflict) {
+        res.status(409).json({ error: err.message, message: err.message })
+        return
       }
       console.error('[ImportSnapshot] Error:', err)
       res.status(500).json({ error: 'فشل في استيراد النسخة الاحتياطية' })

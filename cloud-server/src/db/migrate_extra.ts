@@ -23,6 +23,8 @@ export async function runExtraMigrations() {
     console.log('[MIGRATE_EXTRA] firm_data deduplication and unique index ensured')
   }
 
+  await query(fs.readFileSync(path.join(__dirname, 'migrations', '0013_audit_actor.sql'), 'utf8'))
+
   const sessionReportsMigration = path.join(__dirname, 'migrations', '0012_session_client_reports.sql')
   if (fs.existsSync(sessionReportsMigration)) {
     await query(fs.readFileSync(sessionReportsMigration, 'utf8'))
@@ -44,88 +46,7 @@ export async function runExtraMigrations() {
     console.warn('[MIGRATE_EXTRA] expense_categories table warning:', err.message)
   }
 
-  // Backfill cases.final_outcome based on existing judgments and closed statuses
-  try {
-    // 1. Lost cases (check against / adverse first)
-    await query(`
-      UPDATE cases c
-      SET final_outcome = 'lost',
-          failure_reason = COALESCE(NULLIF(TRIM(c.failure_reason), ''), NULLIF(TRIM(j.notes), ''), 'أسباب موضوعية / حكم ضد الموكل')
-      FROM judgments j
-      WHERE j.case_id = c.id
-        AND (j.favor ILIKE '%ضد%' OR j.favor ILIKE '%خصم%')
-        AND (c.final_outcome IS NULL OR c.final_outcome = 'pending')
-    `)
-
-    // 2. Partial win
-    await query(`
-      UPDATE cases c
-      SET final_outcome = 'partial_win'
-      FROM judgments j
-      WHERE j.case_id = c.id
-        AND (j.favor ILIKE '%جزئي%' OR j.favor ILIKE '%شبه كلي%')
-        AND (c.final_outcome IS NULL OR c.final_outcome = 'pending')
-    `)
-
-    // 3. Settled
-    await query(`
-      UPDATE cases c
-      SET final_outcome = 'settled'
-      FROM judgments j
-      WHERE j.case_id = c.id
-        AND (j.favor ILIKE '%صلح%' OR j.favor ILIKE '%تسوية%')
-        AND (c.final_outcome IS NULL OR c.final_outcome = 'pending')
-    `)
-
-    // 4. Dismissed (client is defendant and won)
-    await query(`
-      UPDATE cases c
-      SET final_outcome = 'dismissed'
-      FROM judgments j
-      WHERE j.case_id = c.id
-        AND (j.favor ILIKE '%لصالح%' OR j.favor ILIKE '%للموكل%' OR (j.favor ILIKE '%الموكل%' AND j.favor NOT ILIKE '%ضد%'))
-        AND (c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' OR c.client_role = 'منفذ ضده')
-        AND (c.final_outcome IS NULL OR c.final_outcome = 'pending')
-    `)
-
-    // 5. Full win (client won)
-    await query(`
-      UPDATE cases c
-      SET final_outcome = 'full_win'
-      FROM judgments j
-      WHERE j.case_id = c.id
-        AND (j.favor ILIKE '%لصالح%' OR j.favor ILIKE '%للموكل%' OR (j.favor ILIKE '%الموكل%' AND j.favor NOT ILIKE '%ضد%'))
-        AND (c.client_role IS NULL OR c.client_role ILIKE '%مدعي%' OR c.client_role = 'طالب تنفيذ' OR c.client_role ILIKE '%مستأنف%')
-        AND (c.final_outcome IS NULL OR c.final_outcome = 'pending')
-    `)
-
-    // 6. Conclusive statuses fallback
-    await query(`
-      UPDATE cases c
-      SET final_outcome = CASE 
-        WHEN c.client_role ILIKE '%مدعى عليه%' OR c.client_role ILIKE '%مدعي عليه%' THEN 'dismissed'
-        ELSE 'full_win'
-      END
-      WHERE (c.final_outcome IS NULL OR c.final_outcome = 'pending')
-        AND c.status IN ('منتهية', 'مغلقة', 'بانتظار التنفيذ', 'محكومة', 'محكومة بحكم نهائي')
-    `)
-
-    // 7. Amounts alignment
-    await query(`
-      UPDATE cases
-      SET claimed_amount = COALESCE(NULLIF(claimed_amount, 0), contract_amount, 0),
-          awarded_amount = CASE 
-            WHEN (awarded_amount IS NULL OR awarded_amount = 0) AND final_outcome IN ('full_win', 'dismissed')
-              THEN COALESCE(NULLIF(awarded_amount, 0), NULLIF(claimed_amount, 0), contract_amount, 0)
-            ELSE awarded_amount
-          END
-      WHERE (claimed_amount = 0 OR awarded_amount = 0)
-    `)
-
-    console.log('[MIGRATE_EXTRA] Case success metrics backfill completed successfully')
-  } catch (err: any) {
-    console.warn('[MIGRATE_EXTRA] Case success metrics backfill warning:', err.message)
-  }
+  // Schema upgrades must preserve recorded outcomes and financial values.
 
   // Keep legacy databases compatible with the canonical tenant contract.
   // Fresh databases receive this column from schema.sql; this reconciliation is
@@ -226,28 +147,6 @@ export async function runExtraMigrations() {
       ON users (company_id, LOWER(recovery_email)) WHERE recovery_email IS NOT NULL
     `)
 
-    // Ensure super admin / owner user has recovery email set to slaehmap@gmail.com
-    await query(`
-      UPDATE users 
-      SET recovery_email = 'slaehmap@gmail.com',
-          security_question = COALESCE(NULLIF(security_question, ''), 'ماهو رقم جوالك الثاني')
-      WHERE username = 'admin' AND company_id = '00000000-0000-0000-0000-000000000000' AND (
-        recovery_email IS NULL 
-        OR recovery_email LIKE '%@b2blaw.local' 
-        OR recovery_email = 'admin@b2blaw.local' 
-        OR recovery_email = 'dev@b2blaw.local'
-        OR recovery_email != 'slaehmap@gmail.com'
-      )
-    `)
-
-    // Clean up any other tenant whose admin user accidentally received slaehmap@gmail.com
-    await query(`
-      UPDATE users 
-      SET recovery_email = NULL 
-      WHERE recovery_email = 'slaehmap@gmail.com' 
-        AND company_id != '00000000-0000-0000-0000-000000000000'
-    `)
-    console.log('[MIGRATE_EXTRA] Admin recovery email configured to slaehmap@gmail.com and tenant emails restored')
   } catch (err: any) {
     console.warn('[MIGRATE_EXTRA] recovery_email migration warning:', err.message)
   }
@@ -666,10 +565,6 @@ export async function runExtraMigrations() {
     ]
   }
 
-  // Clean up removed types/categories
-  await query(`DELETE FROM legal_service_types WHERE name_ar = 'فتوى نظامية'`)
-  await query(`DELETE FROM legal_service_categories WHERE name_ar = 'الترجمة القانونية'`)
-
   for (const [catName, subServices] of Object.entries(classificationSeed)) {
     const catKey = catName
     // Check category
@@ -969,73 +864,8 @@ export async function runExtraMigrations() {
 
   // Repair and enforce links between legal services and the finance ledger.
   try {
-    await query(`UPDATE invoices SET vat_rate = vat_rate / 100 WHERE vat_rate > 1`)
-    await query(`
-      UPDATE legal_engagements
-      SET remaining_amount = GREATEST(
-            COALESCE(financial_compensation, 0) + COALESCE(tax, 0) +
-            COALESCE(late_fee_amount, 0) - COALESCE(paid_amount, 0), 0
-          ),
-          finance_status = CASE
-            WHEN COALESCE(paid_amount, 0) >= COALESCE(financial_compensation, 0) + COALESCE(tax, 0) + COALESCE(late_fee_amount, 0) THEN 'paid'
-            WHEN COALESCE(paid_amount, 0) > 0 THEN 'partial'
-            ELSE 'pending'
-          END
-      WHERE deleted_at IS NULL AND finance_status <> 'closed'
-    `)
-    await query(`
-      INSERT INTO finances (
-        company_id, type, category, amount, vat_amount, total, description, date,
-        legal_engagement_id, client_id, case_id, status, payment_method,
-        paid_amount, remaining_amount, created_by, updated_by
-      )
-      SELECT e.company_id, 'receivable', 'legal_service', COALESCE(e.financial_compensation, 0),
-        COALESCE(e.tax, 0), COALESCE(e.financial_compensation, 0) + COALESCE(e.tax, 0),
-        'خدمة قانونية رقم ' || e.engagement_number, COALESCE(e.start_date, CURRENT_DATE),
-        e.id, e.client_id, e.case_id, e.finance_status, e.payment_method,
-        COALESCE(e.paid_amount, 0), COALESCE(e.remaining_amount, 0), e.created_by, e.updated_by
-      FROM legal_engagements e
-      WHERE e.deleted_at IS NULL AND NOT EXISTS (
-        SELECT 1 FROM finances f WHERE f.company_id = e.company_id AND f.legal_engagement_id = e.id
-      )
-    `)
-    await query(`
-      UPDATE finances f SET
-        amount = COALESCE(e.financial_compensation, 0), vat_amount = COALESCE(e.tax, 0),
-        total = COALESCE(e.financial_compensation, 0) + COALESCE(e.tax, 0),
-        paid_amount = COALESCE(e.paid_amount, 0), remaining_amount = COALESCE(e.remaining_amount, 0),
-        status = e.finance_status, client_id = e.client_id, case_id = e.case_id, updated_at = NOW()
-      FROM legal_engagements e
-      WHERE f.company_id = e.company_id AND f.legal_engagement_id = e.id
-    `)
-    await query(`
-      INSERT INTO client_accounts (
-        company_id, client_id, total_due, total_paid, balance, overdue_amount,
-        last_payment_date, status
-      )
-      SELECT e.company_id, e.client_id,
-        SUM(COALESCE(e.financial_compensation, 0) + COALESCE(e.tax, 0) + COALESCE(e.late_fee_amount, 0)),
-        SUM(COALESCE(e.paid_amount, 0)),
-        SUM(GREATEST(COALESCE(e.financial_compensation, 0) + COALESCE(e.tax, 0) + COALESCE(e.late_fee_amount, 0) - COALESCE(e.paid_amount, 0), 0)),
-        SUM(CASE WHEN e.finance_status = 'overdue' THEN GREATEST(COALESCE(e.remaining_amount, 0), 0) ELSE 0 END),
-        MAX(ph.received_at)::date,
-        CASE
-          WHEN SUM(GREATEST(COALESCE(e.remaining_amount, 0), 0)) <= 0 THEN 'settled'
-          WHEN SUM(CASE WHEN e.finance_status = 'overdue' THEN GREATEST(COALESCE(e.remaining_amount, 0), 0) ELSE 0 END) > 0 THEN 'overdue'
-          ELSE 'active'
-        END
-      FROM legal_engagements e
-      LEFT JOIN (
-        SELECT company_id, legal_engagement_id, MAX(received_at) AS received_at
-        FROM payment_history GROUP BY company_id, legal_engagement_id
-      ) ph ON ph.legal_engagement_id = e.id AND ph.company_id = e.company_id
-      WHERE e.deleted_at IS NULL AND e.client_id IS NOT NULL
-      GROUP BY e.company_id, e.client_id
-      ON CONFLICT (company_id, client_id) DO UPDATE SET
-        total_due = EXCLUDED.total_due, total_paid = EXCLUDED.total_paid,
-        balance = EXCLUDED.balance, overdue_amount = EXCLUDED.overdue_amount,
-        last_payment_date = EXCLUDED.last_payment_date, status = EXCLUDED.status, updated_at = NOW()
-    `)
+    // Existing financial records must not be recalculated on process restart.
+    // The explicit legacy migration is in migrations/0008_finance_integrity.sql.
     await query(`
       INSERT INTO permissions (company_id, permission_key, permission_name, module_key)
       SELECT c.id, p.permission_key, p.permission_name, 'finances'
@@ -1066,7 +896,7 @@ export async function runExtraMigrations() {
       ON receivables(company_id, invoice_id) WHERE invoice_id IS NOT NULL`)
     console.log('[MIGRATE_EXTRA] Financial integrity links repaired and indexed')
   } catch (err: any) {
-    console.warn('[MIGRATE_EXTRA] Financial integrity repair warning:', err.message)
+    throw err
   }
 
   await ensureCanonicalUniqueConstraints()
@@ -1075,82 +905,28 @@ export async function runExtraMigrations() {
 async function ensureCanonicalUniqueConstraints() {
   console.log('[MIGRATE_EXTRA] Ensuring canonical unique constraints for all entities...')
 
-  // 1. Explicit repair for permissions composite primary key (company_id, permission_key)
-  try {
+  // Never discard duplicate tenant records or cascade-drop dependent constraints.
+  // Reject incompatible data atomically, preserving the original table for review.
+  for (const [table, key] of [['permissions', 'permission_key'], ['settings', 'key']]) {
     await query(`
-      DELETE FROM permissions p1
-      USING permissions p2
-      WHERE p1.ctid < p2.ctid
-        AND p1.company_id = p2.company_id
-        AND p1.permission_key = p2.permission_key;
-    `)
-    await query(`DELETE FROM permissions WHERE company_id IS NULL OR permission_key IS NULL;`)
-    await query(`
-      DO $$
-      DECLARE
-          r RECORD;
+      DO $pk$
+      DECLARE previous name;
       BEGIN
-          FOR r IN (
-              SELECT conname
-              FROM pg_constraint
-              WHERE conrelid = 'permissions'::regclass
-                AND contype IN ('p', 'u')
-          ) LOOP
-              EXECUTE 'ALTER TABLE permissions DROP CONSTRAINT IF EXISTS ' || quote_ident(r.conname) || ' CASCADE';
-          END LOOP;
-      END $$;
+        SELECT conname INTO previous FROM pg_constraint
+          WHERE contype = 'p' AND conrelid = 'public.${table}'::regclass;
+        IF previous IS NOT NULL AND EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conrelid = 'public.${table}'::regclass
+            AND conname = previous
+            AND pg_get_constraintdef(oid) = 'PRIMARY KEY (company_id, ${key})'
+        ) THEN RETURN; END IF;
+        IF previous IS NOT NULL THEN
+          EXECUTE format('ALTER TABLE public.${table} DROP CONSTRAINT %I', previous);
+        END IF;
+        ALTER TABLE public.${table} ADD PRIMARY KEY (company_id, ${key});
+      END $pk$;
     `)
-    await query(`ALTER TABLE permissions ADD PRIMARY KEY (company_id, permission_key);`)
-    console.log('[MIGRATE_EXTRA] permissions composite PRIMARY KEY (company_id, permission_key) ensured')
-  } catch (err: any) {
-    console.warn('[MIGRATE_EXTRA] permissions primary key repair warning:', err.message)
   }
-
-  // 2. Explicit repair for settings composite primary key (company_id, key)
-  try {
-    await query(`
-      DELETE FROM settings s1
-      USING settings s2
-      WHERE s1.ctid < s2.ctid
-        AND s1.company_id = s2.company_id
-        AND s1.key = s2.key;
-    `)
-    await query(`DELETE FROM settings WHERE company_id IS NULL OR key IS NULL;`)
-    await query(`
-      DO $$
-      DECLARE
-          r RECORD;
-      BEGIN
-          FOR r IN (
-              SELECT conname
-              FROM pg_constraint
-              WHERE conrelid = 'settings'::regclass
-                AND contype IN ('p', 'u')
-          ) LOOP
-              EXECUTE 'ALTER TABLE settings DROP CONSTRAINT IF EXISTS ' || quote_ident(r.conname) || ' CASCADE';
-          END LOOP;
-      END $$;
-    `)
-    await query(`ALTER TABLE settings ADD PRIMARY KEY (company_id, key);`)
-    console.log('[MIGRATE_EXTRA] settings composite PRIMARY KEY (company_id, key) ensured')
-  } catch (err: any) {
-    console.warn('[MIGRATE_EXTRA] settings primary key repair warning:', err.message)
-  }
-
-  // 2b. Explicit repair for firm_data unique constraint (company_id, key)
-  try {
-    await query(`
-      DELETE FROM firm_data f1
-      USING firm_data f2
-      WHERE f1.ctid < f2.ctid
-        AND f1.company_id = f2.company_id
-        AND f1.key = f2.key;
-    `)
-    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_firm_data_company_key ON firm_data (company_id, key);`)
-    console.log('[MIGRATE_EXTRA] firm_data unique index (company_id, key) ensured')
-  } catch (err: any) {
-    console.warn('[MIGRATE_EXTRA] firm_data unique index warning:', err.message)
-  }
+  await query('CREATE UNIQUE INDEX IF NOT EXISTS idx_firm_data_company_key ON firm_data (company_id, key)')
 
   // 3. Ensure unique index matching primaryKey and uniqueKeys exists on all other tables
   try {

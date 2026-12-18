@@ -262,7 +262,7 @@
     <div class="d-flex align-center w-100 justify-space-between">
       <div class="text-caption font-weight-medium text-white-50">
         B2B Legal System
-        <span class="text-gold font-weight-black ms-1">v2.14.0 Redesigned</span>
+        <span class="text-gold font-weight-black ms-1">v{{ appVersion }}</span>
       </div>
 
       <div
@@ -280,6 +280,7 @@
 </template>
 
 <script setup lang="ts">
+const appVersion = __APP_VERSION__
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useRoute, useRouter } from 'vue-router'
