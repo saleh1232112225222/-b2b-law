@@ -1,0 +1,3 @@
+cloud-server/src/db/migrations/*.sql text eol=lf
+src/shared/*.ts text eol=lf
+cloud-server/src/shared/*.ts text eol=lf
