@@ -1,19 +1,8 @@
 import { test, expect } from '@playwright/test'
 
-const USER = process.env.ADMIN_USER || 'admin'
-const PASS = process.env.ADMIN_PASS || 'admin1390'
-
-async function login(page) {
-  await page.goto('/login')
-  const isLoggedIn = await page.evaluate(() => localStorage.getItem('web_isLoggedIn') === 'true')
-  if (isLoggedIn) {
-    await page.goto('/#dashboard')
-    return
-  }
-  await page.fill('#username-input', USER)
-  await page.fill('#password-input', PASS)
-  await page.click('#login-submit-btn')
-  await page.waitForURL(/dashboard/, { timeout: 20000 })
+async function login(page: import('@playwright/test').Page) {
+  await page.goto('/#/dashboard')
+  await expect(page.getByText('لوحة التحكم').first()).toBeVisible()
 }
 
 test('عناصر لوحة التحكم الأساسية ظاهرة', async ({ page }) => {

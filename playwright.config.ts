@@ -8,9 +8,13 @@ export default defineConfig({
   timeout: 30000,
   retries: 1,
   workers: 1,
-  reporter: 'html',
+  reporter: 'line',
+  webServer: [
+    { command: 'node cloud-server/dist/index.js', url: 'http://127.0.0.1:8080/health', timeout: 90000 },
+    { command: 'npx vite preview --host 127.0.0.1 --port 4173 --strictPort', url: 'http://127.0.0.1:4173' }
+  ],
   use: {
-    baseURL: 'https://b2b-law.netlify.app',
+    baseURL: 'http://127.0.0.1:4173',
     headless: true
   },
   projects: [

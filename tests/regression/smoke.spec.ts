@@ -7,6 +7,6 @@ test('Smoke Test - فتح الصفحات الأساسية', async ({ page }) => 
 
   await expect(page).toHaveTitle(/law/i)
 
-  await page.goto('/login')
+  await page.goto('/#/login')
   await expect(page.locator('#login-submit-btn')).toBeVisible()
 })

@@ -84,3 +84,4 @@ scratch/
 testsprite_tests\tmp\config.json
 
 .playwright-mcp/
+playwright/.auth/

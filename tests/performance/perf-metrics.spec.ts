@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
 
 const USER = process.env.ADMIN_USER || 'admin'
-const PASS = process.env.ADMIN_PASS || 'admin1390'
-const BASE = 'https://b2b-law.netlify.app'
+const PASS = process.env.ADMIN_PASS!
+const BASE = 'http://127.0.0.1:4173'
 
 // All major pages to benchmark
 const PAGES = [
