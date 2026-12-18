@@ -1194,6 +1194,9 @@ CREATE TABLE public.scheduled_reports (
 );
 
 CREATE TABLE public.session_client_reports (
+    legacy_approved_by text,
+    legacy_sent_by text,
+    legacy_reviewed_by text,
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     company_id uuid NOT NULL,
     session_id uuid NOT NULL,

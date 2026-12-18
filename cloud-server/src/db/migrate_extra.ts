@@ -48,6 +48,8 @@ export async function runExtraMigrations() {
     console.warn('[MIGRATE_EXTRA] expense_categories table warning:', err.message)
   }
 
+  await query(fs.readFileSync(path.join(__dirname, 'migrations', '0015_snapshot_links.sql'), 'utf8'))
+
   // Schema upgrades must preserve recorded outcomes and financial values.
 
   // Keep legacy databases compatible with the canonical tenant contract.

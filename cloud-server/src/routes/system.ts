@@ -310,6 +310,14 @@ systemRouter.post(
             ...event, actor_user_id: event.actor_user_id ?? legacy_actor_id ?? null
           }))
         }
+        if (table === 'session_client_reports') {
+          for (const row of rows) {
+            for (const field of ['approved_by','sent_by','reviewed_by']) {
+              row[field] = row[field] ?? row['legacy_' + field] ?? null
+              delete row['legacy_' + field]
+            }
+          }
+        }
         const owner = portableOwner(table)
         if (owner) {
           for (const row of rows) {
@@ -371,20 +379,16 @@ systemRouter.post(
       }
 
       const fkResult = await client.query(`
-        SELECT
-            tc.table_name AS source_table,
-            kcu.column_name AS source_column,
-            ccu.table_name AS referenced_table,
-            ccu.column_name AS referenced_column
-        FROM
-            information_schema.table_constraints AS tc
-            JOIN information_schema.key_column_usage AS kcu
-              ON tc.constraint_name = kcu.constraint_name
-              AND tc.table_schema = kcu.table_schema
-            JOIN information_schema.constraint_column_usage AS ccu
-              ON ccu.constraint_name = tc.constraint_name
-              AND ccu.table_schema = tc.table_schema
-        WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public';
+        SELECT src.relname AS source_table, a.attname AS source_column,
+               dst.relname AS referenced_table, b.attname AS referenced_column
+        FROM pg_constraint c
+        JOIN pg_class src ON src.oid=c.conrelid
+        JOIN pg_class dst ON dst.oid=c.confrelid
+        CROSS JOIN LATERAL unnest(c.conkey, c.confkey) AS pair(src_key,dst_key)
+        JOIN pg_attribute a ON a.attrelid=src.oid AND a.attnum=pair.src_key
+        JOIN pg_attribute b ON b.attrelid=dst.oid AND b.attnum=pair.dst_key
+        WHERE c.contype='f' AND src.relnamespace='public'::regnamespace
+          AND dst.relnamespace='public'::regnamespace AND b.attname='id'
       `)
 
       // Map: source_table -> Array of { source_column, referenced_table, referenced_column }
@@ -628,7 +632,7 @@ systemRouter.post(
 
         for (const row of rows) {
           if (hasCompanyId) row.company_id = companyId
-          if (table !== 'task_audit_log' && !row.created_at && hasCreatedAt) row.created_at = new Date().toISOString()
+          if (table !== 'task_audit_log' && !row.created_at && hasCreatedAt && !existingIds[table].has(String(row.id))) row.created_at = new Date().toISOString()
           if (hasUpdatedAt && (!row.updated_at || !['documents_v2', 'enforcement_requests', 'invoices', 'receivables'].includes(table))) {
             row.updated_at = new Date().toISOString()
           }
@@ -640,6 +644,15 @@ systemRouter.post(
             const legacy = actor && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actor)
             row.legacy_actor_id = legacy ? actor : null
             row.actor_user_id = legacy ? null : actor
+          }
+          if (table === 'session_client_reports') {
+            for (const field of ['approved_by','sent_by','reviewed_by']) {
+              if (!Object.prototype.hasOwnProperty.call(row,field)) continue
+              const v = row[field]
+              const legacy = v && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+              row['legacy_' + field] = legacy ? String(v) : null
+              if (legacy) row[field] = null
+            }
           }
           const owner = portableOwner(table)
           if (owner && Object.prototype.hasOwnProperty.call(row, owner)) {
@@ -864,25 +877,10 @@ systemRouter.post(
         }
       }
 
-      // Auto-heal sessions that already have recorded outcomes
-      try {
-        await client.query(
-          `UPDATE sessions s
-           SET status = 'منتهية',
-               result = COALESCE(NULLIF(s.result, ''), so.result, 'منتهية'),
-               updated_at = NOW()
-           FROM session_outcomes so
-           WHERE so.session_id = s.id
-             AND s.company_id = $1
-             AND s.status NOT IN ('منتهية', 'ملغية')`,
-          [companyId]
-        )
-      } catch (healErr: any) {
-        console.warn('[ImportSnapshot] Post-import session healing warning:', healErr.message)
-      }
-
-      // Sync company name from firm_data if present
-      try {
+      // Snapshot status and result are authoritative. A recorded outcome
+      // does not authorize editing this or other sessions during a merge.
+      // Only sync company name if this import actually supplied it.
+      if (Array.isArray(tables.firm_data) && tables.firm_data.some((r: any) => r.key === 'name')) {
         await client.query(
           `UPDATE companies c
            SET name = fd.value,
@@ -894,7 +892,7 @@ systemRouter.post(
              AND NULLIF(TRIM(fd.value), '') IS NOT NULL`,
           [companyId]
         )
-      } catch {}
+      }
 
       const committed=await client.query('COMMIT')
       if(committed.command!=='COMMIT') throw new Error('لم تثبت معاملة الاستيراد')
