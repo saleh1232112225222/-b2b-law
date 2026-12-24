@@ -1,4 +1,10 @@
 import {judgmentRows,summaryRows,caseMetrics,taskMetrics,employeeMetrics} from './reportMetrics'
+import { classifyJudgmentOutcome, isOfficeLoss, OUTCOME_LABELS_AR, parseJudgmentStageAndFinality, summarizeJudgmentOutcomes, type JudgmentOutcome } from '../shared/judgmentOutcome'
+
+// Responsible lawyer resolution for legal_engagements (aliases: e, emp, ru, uemp).
+// responsible_lawyer_id may store employees.id or users.id; never silently shown as "unassigned" when an ID exists.
+const LEGAL_LAWYER_NAME_SQL = `COALESCE(NULLIF(TRIM(emp.name), ''), NULLIF(TRIM(uemp.name), ''), NULLIF(TRIM(ru.full_name), ''), NULLIF(TRIM(ru.username), ''), CASE WHEN e.responsible_lawyer_id IS NOT NULL THEN 'معرّف محامٍ غير مطابق' ELSE 'غير معين' END)`
+const LEGAL_LAWYER_KEY_SQL = `COALESCE(emp.id::text, uemp.id::text, 'user:' || ru.id::text, CASE WHEN e.responsible_lawyer_id IS NOT NULL THEN 'unmatched' ELSE 'unassigned' END)`
 import { Router, Request, Response } from 'express'
 import { query } from '../db/connection'
 import { authMiddleware } from '../middleware/auth'
@@ -8,6 +14,8 @@ import {
   getUserPermissions
 } from '../middleware/permission'
 import { getCompanyId } from '../middleware/tenant'
+import { buildCloudSessionsReport } from '../services/sessionsReport'
+import { buildAttendanceLetterDocxBuffer } from '../services/attendanceLetterDocx'
 import {
   buildCanonicalCaseDossier,
   renderMasterCaseDossierHtml
@@ -118,21 +126,20 @@ async function judgmentData(companyId:string,filters:any) {
         return { isRegistered: true, display: s, raw: s }
       }
 
-      const normalizeStage = (t: string) => {
-        const s = String(t || '').trim()
-        if (s.includes('ابتدائي')) return 'ابتدائي'
-        if (s.includes('استئناف')) return 'استئناف'
-        if (s.includes('عليا') || s.includes('تمييز')) return 'عليا'
-        if (s.includes('قطعي') || s.includes('نهائي')) return 'قطعي'
-        return s || 'غير محدد'
-      }
-
       for (const r of rawRows) {
         const deed = sanitizeDeedNumber(r.judgment_number)
         r.deed_info = deed
         r.display_judgment_number = deed.display
         r.is_deed_registered = deed.isRegistered
-        r.normalized_stage = normalizeStage(r.type)
+        const stageInfo = parseJudgmentStageAndFinality(r.type, r.judgment_type)
+        r.normalized_stage = stageInfo.normalizedStage
+        r.court_degree = stageInfo.courtDegree
+        r.finality_status = stageInfo.finalityStatus
+        r.finality_label = stageInfo.finalityLabelAr
+        r.is_final_stage = stageInfo.isFinal
+        r.outcome = classifyJudgmentOutcome(r.favor, r.client_role)
+        r.outcome_label = OUTCOME_LABELS_AR[r.outcome as JudgmentOutcome]
+        r.is_office_loss = isOfficeLoss(r.outcome as JudgmentOutcome)
 
         const plaintiffName =
           r.client_role === 'مدعى عليه'
@@ -146,17 +153,16 @@ async function judgmentData(companyId:string,filters:any) {
         r.defendant_name = defendantName
 
         if (!r.objection_deadline) {
-          r.display_objection_deadline =
-            r.normalized_stage === 'قطعي' ? 'حكم قطعي / نهائي' : 'غير محدد'
+          r.display_objection_deadline = r.is_final_stage ? 'حكم قطعي / نهائي' : 'غير محدد'
         } else {
           r.display_objection_deadline = r.objection_deadline
         }
       }
 
-      // Conservative Deduplication: group by (case_id, judgment_date, normalized_stage)
+      // Conservative Deduplication: group by (case_id, judgment_date, court_degree, finality_status)
       const groups = new Map<string, any[]>()
       for (const r of rawRows) {
-        const gKey = `${r.case_id}__${r.judgment_date || ''}__${r.normalized_stage}`
+        const gKey = `${r.case_id}__${r.judgment_date || ''}__${r.court_degree}__${r.finality_status}`
         if (!groups.has(gKey)) groups.set(gKey, [])
         groups.get(gKey)!.push(r)
       }
@@ -197,29 +203,26 @@ async function judgmentData(companyId:string,filters:any) {
 
       // KPIs
       const uniqueCaseIds = new Set(uniqueRows.map((r) => r.case_id))
-      const preliminaryCount = uniqueRows.filter((r) => r.normalized_stage === 'ابتدائي').length
-      const appealCount = uniqueRows.filter((r) => r.normalized_stage === 'استئناف').length
-      const finalCount = uniqueRows.filter(
-        (r) => r.normalized_stage === 'قطعي' || r.normalized_stage.includes('نهائي')
+      const preliminaryCount = uniqueRows.filter((r) => r.court_degree === 'ابتدائي').length
+      const appealCount = uniqueRows.filter((r) => r.court_degree === 'استئناف').length
+      const finalCount = uniqueRows.filter((r) => r.is_final_stage).length
+      const otherStagesCount = uniqueRows.filter(
+        (r) => r.court_degree !== 'ابتدائي' && r.court_degree !== 'استئناف' && !r.is_final_stage
       ).length
-      const otherStagesCount = uniqueRows.length - (preliminaryCount + appealCount + finalCount)
       const unregisteredDeedsCount = uniqueRows.filter((r) => !r.is_deed_registered).length
 
-      const inFavor = uniqueRows.filter(
-        (r) => r.favor?.includes('لصالح') || r.favor?.includes('للموكل') || r.favor?.includes('كلي')
-      ).length
-      const against = uniqueRows.filter(
-        (r) => r.favor?.includes('ضد') || r.favor?.includes('خصم')
-      ).length
-      const settlement = uniqueRows.filter(
-        (r) => r.favor?.includes('صلح') || r.favor?.includes('تسوية')
-      ).length
-      const partial = uniqueRows.filter(
-        (r) => r.favor?.includes('شبه') || r.favor?.includes('جزئي')
-      ).length
-      const unassigned = uniqueRows.filter((r) => !r.favor || r.favor === 'غير محدد').length
-      const decided = inFavor + against
-      const winRate = decided > 0 ? Math.round((inFavor / decided) * 100) : 0
+        // Office outcome indicators: strictly from FINAL judgments (each case counted once).
+      // Non-final stages are NEVER mixed into headline outcome counters or rates.
+      // Partial achievement is counted inside `against` (total loss) and exposed separately in `partial`.
+      const outcomeSummary = summarizeJudgmentOutcomes(uniqueRows)
+      const inFavor = outcomeSummary.finalCases.win
+      const against = outcomeSummary.finalCases.loss
+      const fullLoss = outcomeSummary.finalCases.fullLoss
+      const settlement = outcomeSummary.finalCases.settlement
+      const partial = outcomeSummary.finalCases.partial
+      const unassigned = outcomeSummary.finalCases.undetermined
+      const winRate = outcomeSummary.finalCases.achievedRate
+      const lossRate = outcomeSummary.finalCases.notAchievedRate
 
       // Analytical summary: court & case type distributions
       const courtCounts: Record<string, number> = {}
@@ -281,12 +284,19 @@ async function judgmentData(companyId:string,filters:any) {
           timeline: jList.map((j) => ({
             id: j.id,
             stage: j.normalized_stage,
+            court_degree: j.court_degree,
+            finality_status: j.finality_status,
+            finality_label: j.finality_label,
             raw_type: j.type,
             judgment_date: j.judgment_date,
             judgment_date_hijri: j.judgment_date_hijri,
             display_judgment_number: j.display_judgment_number,
             is_deed_registered: j.is_deed_registered,
             favor: j.favor,
+            outcome: j.outcome,
+            outcome_label: j.outcome_label,
+            is_office_loss: j.is_office_loss,
+            is_final_stage: j.is_final_stage,
             objection_deadline: j.display_objection_deadline,
             notes: j.notes
           }))
@@ -347,10 +357,19 @@ async function judgmentData(companyId:string,filters:any) {
           unregisteredDeedsCount,
           inFavor,
           against,
+          fullLoss,
           settlement,
           partial,
           unassigned,
           winRate,
+          lossRate,
+          winRateBasis: 'final_cases',
+          finalCasesOutcome: outcomeSummary.finalCases,
+          finalJudgmentsOutcome: outcomeSummary.finalJudgments,
+          nonFinalJudgmentsOutcome: outcomeSummary.nonFinalJudgments,
+          unknownFinalityJudgmentsOutcome: outcomeSummary.unknownFinalityJudgments,
+          allStagesOutcome: outcomeSummary.allJudgments,
+          outcomeByStage: outcomeSummary.byStage,
           byCourt: byCourt.slice(0, 8)
         },
         analyticalSummary: {
@@ -712,48 +731,19 @@ reportsRouter.get(
   async (req: Request, res: Response) => {
     try {
       const companyId = getCompanyId(req)
-      const { from, to, caseId, page = '1', pageSize = '25' } = req.query
-      const limit = parseInt(pageSize as string)
-      const offset = (parseInt(page as string) - 1) * limit
-
-      let countSql = 'SELECT COUNT(*) FROM sessions s WHERE s.company_id = $1'
-      let sql =
-        'SELECT s.*, c.case_number FROM sessions s LEFT JOIN cases c ON c.id = s.case_id WHERE s.company_id = $1'
-      const params: any[] = [companyId]
-      let idx = 2
-      if (from) {
-        countSql += ` AND s.date >= $${idx}`
-        sql += ` AND s.date >= $${idx}`
-        params.push(from)
-        idx++
-      }
-      if (to) {
-        countSql += ` AND s.date <= $${idx}`
-        sql += ` AND s.date <= $${idx}`
-        params.push(to)
-        idx++
-      }
-      if (caseId) {
-        countSql += ` AND s.case_id = $${idx}`
-        sql += ` AND s.case_id = $${idx}`
-        params.push(caseId)
-        idx++
-      }
-
-      sql += ` ORDER BY s.date DESC, s.time DESC LIMIT $${idx} OFFSET $${idx + 1}`
-
-      const countRes = await query(countSql, params)
-      const totalRows = parseInt(countRes.rows[0].count)
-
-      const result = await query(sql, [...params, limit, offset])
-      res.json({
-        rows: result.rows,
-        pageInfo: {
-          page: parseInt(page as string),
-          pageSize: limit,
-          totalRows
-        }
+      const { from, to, q, caseId, status, page, pageSize, all } = req.query as Record<string, string>
+      // Same contract as Desktop: rows + total + monthly chart from ONE filter set, before pagination
+      const report = await buildCloudSessionsReport(companyId, {
+        from,
+        to,
+        q,
+        caseId,
+        status,
+        page,
+        pageSize,
+        all
       })
+      res.json(report)
     } catch (err) {
       console.error('[REPORTS] Sessions report error:', err)
       res.status(500).json({ error: 'فشلت العملية' })
@@ -1153,43 +1143,18 @@ export async function generateReportHtmlString(
       summary = `إجمالي عدد مستخدمي النظام: ${result.rows.length}`
     } else if (type === 'sessions') {
       title = 'تقرير جلسات الموكلين والمحاكم'
-      let sql = `SELECT s.date, s.time, s.status, s.notes, s.result, c.case_number,
-                        COALESCE(cl.name, '') AS client_name
-                 FROM sessions s
-                 LEFT JOIN cases c ON s.case_id = c.id
-                 LEFT JOIN clients cl ON c.client_id = cl.id
-                 WHERE s.company_id = $1`
-      const queryParams: any[] = [companyId]
-      let pIdx = 2
-      if (params.caseId) {
-        sql += ` AND s.case_id = $${pIdx++}`
-        queryParams.push(params.caseId)
-      }
-      if (params.from) {
-        sql += ` AND s.date >= $${pIdx++}`
-        queryParams.push(params.from)
-      }
-      if (params.to) {
-        sql += ` AND s.date <= $${pIdx++}`
-        queryParams.push(params.to)
-      }
-      if (params.q) {
-        sql += ` AND (COALESCE(s.notes, '') ILIKE $${pIdx} OR COALESCE(s.result, '') ILIKE $${pIdx} OR COALESCE(c.case_number, '') ILIKE $${pIdx})`
-        queryParams.push(`%${params.q}%`)
-        pIdx++
-      }
-      sql += ' ORDER BY s.date DESC, s.time DESC'
-      const result = await query(sql, queryParams)
+      // Same filters as the on-screen report (shared builder), all matching rows
+      const report = await buildCloudSessionsReport(companyId, { ...(params || {}), all: true })
       headers = ['تاريخ الجلسة', 'الوقت', 'رقم القضية', 'الموكل', 'الحالة', 'النتيجة / الملاحظات']
-      rows = result.rows.map((r: any) => [
-        r.date ? new Date(r.date).toLocaleDateString('ar-SA') : '',
+      rows = report.rows.map((r: any) => [
+        `${r.date || ''}${r.date_hijri ? ` / ${r.date_hijri} هـ` : ''}`,
         r.time || '',
         r.case_number || '-',
         r.client_name || '-',
         r.status || '-',
         r.result || r.notes || '-'
       ])
-      summary = `إجمالي عدد الجلسات المطابقة للتصفية: ${result.rows.length}`
+      summary = `إجمالي عدد الجلسات المطابقة للتصفية: ${report.pageInfo.totalRows}`
     } else if (type === 'evidence') {
       title = 'تقرير الأدلة والقرائن'
       let sql = `SELECT e.title, e.description, e.memo_type, e.memo_label, e.status,
@@ -2038,8 +2003,10 @@ reportsRouter.get(
         params.push(caseId)
       }
       if (lawyerId) {
-        whereSql += ` AND e.responsible_lawyer_id = $${paramIndex++}`
+        // responsible_lawyer_id may hold employees.id or users.id; match both via users.employee_id
+        whereSql += ` AND (e.responsible_lawyer_id = $${paramIndex} OR e.responsible_lawyer_id IN (SELECT u2.id FROM users u2 WHERE u2.employee_id = $${paramIndex} AND u2.company_id = $1) OR e.responsible_lawyer_id IN (SELECT u3.employee_id FROM users u3 WHERE u3.id = $${paramIndex} AND u3.company_id = $1 AND u3.employee_id IS NOT NULL))`
         params.push(lawyerId)
+        paramIndex++
       }
       if (fromDate) {
         whereSql += ` AND e.start_date >= $${paramIndex++}`
@@ -2075,9 +2042,13 @@ reportsRouter.get(
         LEFT JOIN legal_service_priorities p ON e.priority_id = p.id
         LEFT JOIN clients cl ON e.client_id = cl.id
         LEFT JOIN employees emp ON e.responsible_lawyer_id = emp.id
+        LEFT JOIN users ru ON e.responsible_lawyer_id = ru.id
+        LEFT JOIN employees uemp ON ru.employee_id = uemp.id
         LEFT JOIN cases ca ON e.case_id = ca.id
         LEFT JOIN invoices inv ON e.invoice_id = inv.id
       `
+      const lawyerNameSql = LEGAL_LAWYER_NAME_SQL
+      const lawyerKeySql = LEGAL_LAWYER_KEY_SQL
 
       // Get total count
       const countResult = await query(`SELECT COUNT(*) ${joinSql} ${whereSql}`, params)
@@ -2090,8 +2061,8 @@ reportsRouter.get(
         let groupField: string
         switch (groupBy) {
           case 'lawyer':
-            groupSelect = `COALESCE(emp.name, 'غير معين') as group_name, emp.id as group_id`
-            groupField = `emp.name`
+            groupSelect = `${lawyerNameSql} as group_name, ${lawyerKeySql} as group_id`
+            groupField = `${lawyerKeySql}, ${lawyerNameSql}`
             break
           case 'client':
             groupSelect = `cl.name as group_name, cl.id as group_id`
@@ -2142,7 +2113,8 @@ reportsRouter.get(
           p.priority_name_ar as priority_name,
           p.color as priority_color,
           cl.name as client_name,
-          COALESCE(emp.name, 'غير معين') as responsible_name,
+          COALESCE(emp.name, 'غير معين') as responsible_name_legacy,
+          ${lawyerNameSql} as responsible_name,
           ca.case_number as linked_case_number,
           inv.invoice_number
       `
@@ -2171,11 +2143,11 @@ reportsRouter.get(
 
       // Lawyer distribution for charts
       const lawyerDistSql = `
-        SELECT COALESCE(emp.name, 'غير معين') as name, COUNT(*) as count,
+        SELECT ${lawyerNameSql} as name, ${lawyerKeySql} as lawyer_key, COUNT(*) as count,
           COALESCE(SUM(e.financial_compensation), 0) as total_amount,
           COALESCE(SUM(e.paid_amount), 0) as total_paid
         ${joinSql} ${whereSql}
-        GROUP BY emp.name
+        GROUP BY ${lawyerKeySql}, ${lawyerNameSql}
         ORDER BY count DESC
       `
       const lawyerDist = await query(lawyerDistSql, params)
@@ -2297,7 +2269,8 @@ reportsRouter.post(
           s.status_name_ar as status_name,
           p.priority_name_ar as priority_name,
           cl.name as client_name,
-          COALESCE(emp.name, 'غير معين') as responsible_name,
+          COALESCE(emp.name, 'غير معين') as responsible_name_legacy,
+          ${LEGAL_LAWYER_NAME_SQL} as responsible_name,
           ca.case_number as linked_case_number,
           inv.invoice_number,
           e.financial_compensation, e.tax, e.paid_amount, e.remaining_amount,
@@ -2310,6 +2283,8 @@ reportsRouter.post(
         LEFT JOIN legal_service_priorities p ON e.priority_id = p.id
         LEFT JOIN clients cl ON e.client_id = cl.id
         LEFT JOIN employees emp ON e.responsible_lawyer_id = emp.id
+        LEFT JOIN users ru ON e.responsible_lawyer_id = ru.id
+        LEFT JOIN employees uemp ON ru.employee_id = uemp.id
         LEFT JOIN cases ca ON e.case_id = ca.id
         LEFT JOIN invoices inv ON e.invoice_id = inv.id
         WHERE e.company_id = $1 AND e.deleted_at IS NULL
@@ -2412,6 +2387,26 @@ reportsRouter.post(
     } catch (err) {
       console.error('[REPORTS] legal-services export error:', err)
       res.status(500).json({ error: 'فشل تصدير تقرير الخدمات القانونية' })
+    }
+  }
+)
+
+reportsRouter.post(
+  '/attendance-letter/docx',
+  requirePermission('export_reports'),
+  async (req: Request, res: Response) => {
+    try {
+      const payload = req.body || {}
+      const buffer = buildAttendanceLetterDocxBuffer(payload)
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      )
+      res.setHeader('Content-Disposition', 'attachment; filename="attendance-letter.docx"')
+      res.send(buffer)
+    } catch (err) {
+      console.error('[REPORTS] Attendance letter docx export error:', err)
+      res.status(500).json({ error: 'فشل إنشاء ملف Word لخطاب مشهد الحضور' })
     }
   }
 )

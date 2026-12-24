@@ -17,6 +17,8 @@ export const useCasesStore = defineStore('cases', () => {
   const priority = ref('الكل')
   const responsibleUserId = ref('')
   const stage = ref('الكل')
+  const sortBy = ref('')
+  const sortDir = ref<'asc' | 'desc'>('desc')
 
   const fetchCases = async (): Promise<void> => {
     loading.value = true
@@ -28,7 +30,9 @@ export const useCasesStore = defineStore('cases', () => {
         status: status.value,
         priority: priority.value,
         responsible_user_id: responsibleUserId.value || undefined,
-        stage: stage.value !== 'الكل' ? stage.value : undefined
+        stage: stage.value !== 'الكل' ? stage.value : undefined,
+        sortBy: sortBy.value || undefined,
+        sortDir: sortBy.value ? sortDir.value : undefined
       }
       total.value = await window.api.cases.count(params)
       cases.value = await window.api.cases.list(params)
@@ -104,6 +108,8 @@ export const useCasesStore = defineStore('cases', () => {
     priority,
     responsibleUserId,
     stage,
+    sortBy,
+    sortDir,
     fetchCases,
     fetchAllCases,
     addCase,

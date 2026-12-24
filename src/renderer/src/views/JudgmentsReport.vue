@@ -279,20 +279,62 @@
           elevation="0"
           class="glass-card pa-5 rounded-xl border border-gold border-opacity-10 h-100"
         >
-          <div class="d-flex justify-space-between align-center mb-3">
+          <div class="d-flex justify-space-between align-center flex-wrap gap-2 mb-2">
             <div class="text-subtitle-2 font-weight-black text-gold">
-              توزيع نتائج الأحكام الصادرة
+              الحصيلة النهائية للقضايا (أحكام قطعية فقط)
             </div>
-            <v-chip size="x-small" color="accent" class="font-weight-black">
-              كسب الدعاوى: {{ winRate }}%
-            </v-chip>
+            <div class="d-flex gap-1 flex-wrap">
+              <v-chip size="x-small" color="success" class="font-weight-black">
+                {{ winRate === null ? 'لا أحكام نهائية مصنفة' : `تحقق المطلوب: ${winRate}%` }}
+              </v-chip>
+              <v-chip v-if="lossRate !== null" size="x-small" color="error" class="font-weight-black">
+                لم يتحقق المطلوب (خسارة): {{ lossRate }}%
+              </v-chip>
+            </div>
           </div>
-          <div style="height: 220px">
+          <div class="text-caption text-grey mb-3">
+            تُحسب الحصيلة من الأحكام القطعية/النهائية فقط (لكل قضية مرة واحدة) ولا تُخلط بها الأحكام الابتدائية أو الاستئنافية؛ ويُحتسب التحقق الجزئي ضمن الخسارة مع عرضه تفصيلاً مستقلاً.
+          </div>
+          <div v-if="finalOutcome.total > 0" style="height: 210px">
             <PieChart
               :labels="favorChartLabels"
               :data="favorChartValues"
               :colors="favorChartColors"
             />
+          </div>
+          <div
+            v-else
+            class="pa-6 text-center text-caption text-warning rounded-lg border border-warning border-opacity-25"
+          >
+            لا توجد أحكام قطعية / نهائية مسجلة ضمن نطاق التصفية — الأحكام غير النهائية معروضة أدناه حسب الدرجة ولا تُخلط بالحصيلة النهائية.
+          </div>
+          <div v-if="finalOutcome.total > 0" class="mt-2 text-caption font-weight-bold text-gold">
+            إجمالي القضايا النهائية: {{ finalOutcome.total }} · تحقق المطلوب: {{ finalOutcome.win }} · إجمالي الخسارة: {{ finalOutcome.loss }} (خسارة كاملة {{ finalOutcome.fullLoss }} + تحقق جزئي {{ finalOutcome.partial }}) · صلح: {{ finalOutcome.settlement }} · غير محدد: {{ finalOutcome.undetermined }}
+          </div>
+          <div v-if="(stats.outcomeByStage || []).length" class="mt-3 pt-2 border-t">
+            <div class="text-caption font-weight-black text-gold mb-1">
+              التفصيل حسب درجة الحكم (بيان مرحلي — لا يُعدّ مجموع الدرجات حصيلة نهائية)
+            </div>
+            <div
+              v-for="st in stats.outcomeByStage"
+              :key="`${st.stage}__${st.finalityStatus || st.isFinal}`"
+              class="d-flex justify-space-between align-center flex-wrap text-caption font-weight-bold py-1 border-b"
+            >
+              <span>
+                {{ st.stage }}
+                <v-chip
+                  size="x-small"
+                  :color="st.isFinal ? 'success' : st.finalityStatus === 'unknown' ? 'grey' : 'warning'"
+                  variant="tonal"
+                  class="ms-1"
+                >
+                  {{ st.finalityLabelAr || (st.isFinal ? 'نهائي / قطعي' : 'غير نهائي') }}
+                </v-chip>
+              </span>
+              <span>
+                إجمالي {{ st.total }} · تحقق {{ st.win }} · خسارة {{ st.loss }} (كاملة {{ st.fullLoss }} + جزئي {{ st.partial }}) · صلح {{ st.settlement }} · غير محدد {{ st.undetermined }}
+              </span>
+            </div>
           </div>
         </v-card>
       </v-col>
@@ -358,20 +400,25 @@
               </v-chip>
             </td>
             <td>
-              <v-chip
-                size="small"
-                variant="tonal"
-                :color="
-                  r.normalized_stage === 'قطعي'
-                    ? 'success'
-                    : r.normalized_stage === 'ابتدائي'
-                      ? 'warning'
-                      : 'info'
-                "
-                class="font-weight-black"
-              >
-                {{ r.normalized_stage || r.type || '---' }}
-              </v-chip>
+              <div class="d-flex flex-column gap-1 align-start">
+                <v-chip
+                  size="small"
+                  variant="tonal"
+                  :color="r.is_final_stage ? 'success' : r.court_degree === 'ابتدائي' ? 'warning' : 'info'"
+                  class="font-weight-black"
+                >
+                  {{ (r.court_degree && r.court_degree !== 'غير محدد') ? r.court_degree : (r.normalized_stage || r.type || '---') }}
+                </v-chip>
+                <v-chip
+                  v-if="r.finality_label"
+                  size="x-small"
+                  variant="outlined"
+                  :color="r.is_final_stage ? 'success' : r.finality_status === 'unknown' ? 'grey' : 'warning'"
+                  class="font-weight-bold"
+                >
+                  {{ r.finality_label }}
+                </v-chip>
+              </div>
             </td>
             <td>
               <div class="font-weight-black text-white font-mono">{{ r.case_number || '---' }}</div>
@@ -392,7 +439,7 @@
                 {{ r.objection_deadline }}
               </div>
               <div
-                v-else-if="r.normalized_stage === 'قطعي'"
+                v-else-if="r.is_final_stage || r.normalized_stage === 'قطعي'"
                 class="text-caption text-success font-weight-bold"
               >
                 حكم قطعي / نهائي
@@ -403,10 +450,10 @@
               <v-chip
                 size="small"
                 variant="flat"
-                :color="getFavorColor(r.favor)"
+                :color="getFavorColor(r)"
                 class="text-ebony font-weight-black"
               >
-                {{ r.favor || 'غير محدد' }}
+                {{ r.outcome_label || r.favor || 'غير محدد' }}
               </v-chip>
             </td>
             <td class="text-center">
@@ -780,34 +827,52 @@ const summary = ref<any>({
   unregisteredDeedsCount: 0
 })
 
-const winRate = computed(() => {
-  if (stats.value.winRate !== undefined && stats.value.winRate !== null) {
-    return stats.value.winRate
+const finalOutcome = computed(() => {
+  const fc = stats.value.finalCasesOutcome
+  if (fc && typeof fc.total === 'number') return fc
+  return {
+    total: 0,
+    win: stats.value.inFavor || 0,
+    loss: stats.value.against || 0,
+    fullLoss: stats.value.fullLoss ?? Math.max(0, (stats.value.against || 0) - (stats.value.partial || 0)),
+    partial: stats.value.partial || 0,
+    settlement: stats.value.settlement || 0,
+    undetermined: stats.value.unassigned || 0,
+    decided: 0,
+    achievedRate: stats.value.winRate ?? null,
+    notAchievedRate: stats.value.lossRate ?? null
   }
-  const decided = (stats.value.inFavor || 0) + (stats.value.against || 0)
-  if (decided === 0) return 0
-  return Math.round(((stats.value.inFavor || 0) / decided) * 100)
+})
+
+const winRate = computed<number | null>(() => {
+  // Office standard: rate is computed server-side from FINAL judgments only (each case once).
+  // Never fall back to mixing preliminary/appeal judgments.
+  const v = stats.value.winRate
+  return v === undefined || v === null ? null : Number(v)
+})
+
+const lossRate = computed<number | null>(() => {
+  const v = stats.value.lossRate ?? stats.value.finalCasesOutcome?.notAchievedRate
+  return v === undefined || v === null ? null : Number(v)
 })
 
 const favorChartLabels = computed(() => {
-  const total = stats.value.total || 1
+  const fc = finalOutcome.value
+  const total = fc.total || 1
   return [
-    `لصالح الموكل (${Math.round(((stats.value.inFavor || 0) / total) * 100)}%)`,
-    `ضد الموكل (${Math.round(((stats.value.against || 0) / total) * 100)}%)`,
-    `صلح / تسوية (${Math.round(((stats.value.settlement || 0) / total) * 100)}%)`,
-    `شبه كلي (${Math.round(((stats.value.partial || 0) / total) * 100)}%)`,
-    `غير محدد (${Math.round(((stats.value.unassigned || 0) / total) * 100)}%)`
+    `تحقق المطلوب (${Math.round((fc.win / total) * 100)}%)`,
+    `خسارة كاملة (${Math.round((fc.fullLoss / total) * 100)}%)`,
+    `تحقق جزئي — ضمن الخسارة (${Math.round((fc.partial / total) * 100)}%)`,
+    `صلح / تسوية (${Math.round((fc.settlement / total) * 100)}%)`,
+    `غير محدد (${Math.round((fc.undetermined / total) * 100)}%)`
   ]
 })
 
-const favorChartValues = computed(() => [
-  stats.value.inFavor || 0,
-  stats.value.against || 0,
-  stats.value.settlement || 0,
-  stats.value.partial || 0,
-  stats.value.unassigned || 0
-])
-const favorChartColors = computed(() => ['#27ae60', '#e74c3c', '#f39c12', '#2980b9', '#7f8c8d'])
+const favorChartValues = computed(() => {
+  const fc = finalOutcome.value
+  return [fc.win, fc.fullLoss, fc.partial, fc.settlement, fc.undetermined]
+})
+const favorChartColors = computed(() => ['#27ae60', '#e74c3c', '#d35400', '#f39c12', '#7f8c8d'])
 
 const courtChartData = computed(() => {
   const courts = stats.value.byCourt || summary.value.casesByCourt || []
@@ -832,11 +897,18 @@ const courtChartData = computed(() => {
   return []
 })
 
-const getFavorColor = (favor: string) => {
-  if (favor?.includes('لصالح') || favor?.includes('للموكل')) return 'success'
-  if (favor?.includes('ضد') || favor?.includes('خصم')) return 'error'
-  if (favor?.includes('صلح') || favor?.includes('تسوية')) return 'warning'
-  if (favor?.includes('جزئي') || favor?.includes('شبه')) return 'primary'
+const getFavorColor = (rowOrFavor: any) => {
+  const outcome = typeof rowOrFavor === 'object' ? rowOrFavor?.outcome : undefined
+  if (outcome === 'win') return 'success'
+  if (outcome === 'loss') return 'error'
+  if (outcome === 'partial') return 'deep-orange'
+  if (outcome === 'settlement') return 'warning'
+  if (outcome === 'undetermined') return 'grey'
+  const favor = typeof rowOrFavor === 'string' ? rowOrFavor : rowOrFavor?.favor || ''
+  if (favor.includes('ضد') || favor.includes('خصم')) return 'error'
+  if (favor.includes('جزئي') || favor.includes('شبه')) return 'deep-orange'
+  if (favor.includes('صلح') || favor.includes('تسوية')) return 'warning'
+  if (favor.includes('لصالح الموكل') || favor.includes('للموكل') || favor.includes('لصالحنا')) return 'success'
   return 'grey'
 }
 

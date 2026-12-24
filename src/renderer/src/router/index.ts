@@ -262,6 +262,16 @@ const routes = [
     meta: { requiresAuth: true, permissions: ['export_reports'], title: 'تقرير جلسات القضية' }
   },
   {
+    path: '/reports/attendance-letter',
+    name: 'AttendanceCertificateLetter',
+    component: () => import('../views/AttendanceCertificateLetter.vue'),
+    meta: {
+      requiresAuth: true,
+      permissions: ['export_reports'],
+      title: 'خطاب طلب مشهد حضور الجلسات (المحكمة المتخصصة)'
+    }
+  },
+  {
     path: '/reports/court-cases',
     name: 'CourtCasesReport',
     component: () => import('../views/CourtCasesReport.vue'),

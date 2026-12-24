@@ -52,7 +52,23 @@
               </span>
             </div>
 
-            <div class="d-flex align-center gap-1.5">
+            <div class="d-flex align-center gap-1.5 flex-wrap">
+              <v-btn
+                v-if="item.najiz_url && String(item.najiz_url).trim()"
+                size="x-small"
+                variant="flat"
+                class="font-weight-bold rounded-pill px-2 d-flex align-center shadow-sm"
+                style="
+                  height: 24px;
+                  background: linear-gradient(135deg, #059669 0%, #047857 100%) !important;
+                  color: #ffffff !important;
+                "
+                title="فتح ملف القضية في منصة ناجز (صفحة جديدة)"
+                @click.stop="openNajiz(item.najiz_url)"
+              >
+                <v-icon icon="mdi-open-in-new" size="12" class="me-1" />
+                <span>رابط ناجز</span>
+              </v-btn>
               <span v-if="item.phase" class="badge-phase">
                 {{ item.phase }}
               </span>
@@ -204,6 +220,13 @@ const openCase = (item: any): void => {
   } else {
     emit('edit', item)
   }
+}
+
+const openNajiz = (url: string | undefined): void => {
+  const clean = String(url || '').trim()
+  if (!clean) return
+  const normalizedUrl = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`
+  window.open(normalizedUrl, '_blank', 'noopener,noreferrer')
 }
 </script>
 

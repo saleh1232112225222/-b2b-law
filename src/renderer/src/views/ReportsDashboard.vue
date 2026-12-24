@@ -101,6 +101,12 @@ const reportCards = [
     path: '/reports/case-sessions'
   },
   {
+    title: 'خطاب طلب مشهد حضور الجلسات (وورد)',
+    subtitle: 'نموذج المحكمة الجزائية المتخصصة لصرف مستحقات الترافع على نفقة الدولة بصيغة Word',
+    icon: 'file-text',
+    path: '/reports/attendance-letter'
+  },
+  {
     title: 'نسب نجاح القضايا ومؤشرات الإنجاز',
     subtitle: 'تحليل الأحكام القضائية ومعدلات كسب الدعاوى وتشريح الإخفاق',
     icon: 'award',

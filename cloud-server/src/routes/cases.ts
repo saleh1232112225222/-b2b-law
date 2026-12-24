@@ -319,7 +319,18 @@ casesRouter.get('/:id', requirePermission('view_cases'), async (req: Request, re
 casesRouter.get('/', requirePermission('view_cases'), async (req: Request, res: Response) => {
   try {
     const companyId = getCompanyId(req)
-    const { page = '1', pageSize = '25', q, status, priority, responsible_user_id, stage, phase } = req.query
+    const {
+      page = '1',
+      pageSize = '25',
+      q,
+      status,
+      priority,
+      responsible_user_id,
+      stage,
+      phase,
+      sortBy,
+      sortDir
+    } = req.query
     const offset = (parseInt(page as string) - 1) * parseInt(pageSize as string)
     const limit = parseInt(pageSize as string)
 
@@ -381,13 +392,35 @@ casesRouter.get('/', requirePermission('view_cases'), async (req: Request, res: 
       params
     )
 
+    const SORT_COLUMNS: Record<string, string> = {
+      case_number: 'c.case_number',
+      priority:
+        "CASE c.priority WHEN 'حرجة' THEN 4 WHEN 'عالية' THEN 3 WHEN 'متوسطة' THEN 2 WHEN 'متوسط' THEN 2 WHEN 'منخفضة' THEN 1 WHEN 'منخفض' THEN 1 ELSE 0 END",
+      subject: "COALESCE(c.subject, '')",
+      client_name: "COALESCE(cl.name, '')",
+      responsible_name: "COALESCE(u.full_name, u.username, '')",
+      sub_classification: "COALESCE(c.sub_classification, '')",
+      main_classification: "COALESCE(c.main_classification, '')",
+      case_type: "COALESCE(c.case_type, '')",
+      court: "COALESCE(c.court, '')",
+      phase: "COALESCE(c.phase, '')",
+      status: "COALESCE(c.status, '')",
+      registration_date: "COALESCE(c.registration_date::text, '')",
+      created_at: 'c.created_at'
+    }
+    const sortExpr = sortBy ? SORT_COLUMNS[String(sortBy)] : undefined
+    const sortDirection = String(sortDir) === 'asc' ? 'ASC' : 'DESC'
+    const orderBy = sortExpr
+      ? `${sortExpr} ${sortDirection}, c.created_at DESC, c.id DESC`
+      : 'c.created_at DESC, c.id DESC'
+
     const dataRes = await query(
       `SELECT c.*, cl.name as client_name, COALESCE(u.full_name, u.username) as responsible_name
        FROM cases c
        LEFT JOIN clients cl ON c.client_id = cl.id
        LEFT JOIN users u ON c.responsible_user_id = u.id
        ${whereClause}
-       ORDER BY c.created_at DESC
+       ORDER BY ${orderBy}
        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
       [...params, limit, offset]
     )

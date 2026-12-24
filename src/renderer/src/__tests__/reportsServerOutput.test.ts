@@ -79,12 +79,6 @@ describe('report output filtering', () => {
       values: ['company-1', 'case-1', '2026-01-01', '2026-12-31', 'income']
     },
     {
-      type: 'sessions',
-      params: { caseId: 'case-1', from: '2026-01-01', to: '2026-12-31', q: 'جلسة' },
-      sqlParts: ['s.case_id = $2', 's.date >= $3', 's.date <= $4', 'ILIKE $5'],
-      values: ['company-1', 'case-1', '2026-01-01', '2026-12-31', '%جلسة%']
-    },
-    {
       type: 'evidence',
       params: { caseId: 'case-1', from: '2026-01-01', to: '2026-12-31' },
       sqlParts: ['e.case_id = $2', 'e.evidence_date >= $3', 'e.evidence_date <= $4'],
@@ -121,6 +115,36 @@ describe('report output filtering', () => {
       expect(actualValues).toEqual(values)
     }
   )
+
+  it('keeps sessions report filters in every print/export query (shared builder: total, monthly, rows)', async () => {
+    queryMock.mockImplementation(async (sql: string) =>
+      sql.includes('COUNT(*)::int AS total') ? { rows: [{ total: 0, without_client: 0, without_case: 0 }] } : { rows: [] }
+    )
+
+    await generateReportHtmlString(
+      'company-1',
+      'sessions',
+      { caseId: 'case-1', from: '2026-01-01', to: '2026-12-31', q: 'جلسة' },
+      false
+    )
+
+    expect(queryMock.mock.calls.length).toBeGreaterThanOrEqual(2)
+    // Search term is Arabic-normalized identically to the columns (ة -> ه)
+    const expectedFilterValues = ['company-1', 'case-1', '2026-01-01', '2026-12-31', '%جلسه%']
+    for (const [sql, values] of queryMock.mock.calls) {
+      for (const part of [
+        's.company_id = $1',
+        's.case_id::text = $2',
+        'LEFT(s.date::text, 10) >= $3',
+        'LEFT(s.date::text, 10) <= $4',
+        'ILIKE $5',
+        'COALESCE(s.is_archived, false) = false'
+      ]) {
+        expect(sql).toContain(part)
+      }
+      expect((values as unknown[]).slice(0, 5)).toEqual(expectedFilterValues)
+    }
+  })
 
   it('does not silently replace an unknown report with all cases', async () => {
     queryMock.mockResolvedValue({ rows: [{ case_number: 'must-not-leak' }] })

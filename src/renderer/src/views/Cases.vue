@@ -322,8 +322,19 @@ const onResponsibleChange = (val: string): void => {
   store.fetchCases()
   refreshCompletionRate()
 }
-const onTableUpdate = (options: { page: number; itemsPerPage: number }): void => {
-  store.page = options.page
+const onTableUpdate = (options: {
+  page: number
+  itemsPerPage: number
+  sortBy?: Array<{ key: string; order?: 'asc' | 'desc' | boolean }>
+}): void => {
+  const firstSort = Array.isArray(options.sortBy) && options.sortBy.length > 0 ? options.sortBy[0] : null
+  const nextSortBy = firstSort?.key ? String(firstSort.key) : ''
+  const nextSortDir: 'asc' | 'desc' = firstSort?.order === 'asc' ? 'asc' : 'desc'
+  const sortChanged = nextSortBy !== store.sortBy || (nextSortBy !== '' && nextSortDir !== store.sortDir)
+
+  store.sortBy = nextSortBy
+  store.sortDir = nextSortDir
+  store.page = sortChanged ? 1 : options.page
   store.pageSize = options.itemsPerPage
   store.fetchCases()
 }

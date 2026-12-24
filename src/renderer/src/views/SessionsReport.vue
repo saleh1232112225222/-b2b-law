@@ -107,7 +107,7 @@
           color="white"
           height="48"
           class="rounded-xl px-6 font-weight-black premium-btn-gold-gradient"
-          @click="showExportDialog = true"
+          @click="openExportDialog"
         >
           <LucideIcon name="hard-drive-download" :size="20" class="me-2 text-gold" /> تصدير وحفظ
           التقرير
@@ -164,7 +164,15 @@
           height="180"
           color="transparent"
         ></v-skeleton-loader>
-        <SimpleBarChart v-else :data="chartData()" :height="220" />
+        <SimpleBarChart v-else :data="chartData" :height="220" />
+        <div v-if="!loading" class="mt-3 text-caption font-weight-black text-gold">
+          <template v-if="chartFromServer">
+            مجموع الرسم: {{ chartTotal }} جلسة — يمثل كامل النتائج المصفاة (الإجمالي {{ totalRows }})
+          </template>
+          <span v-else class="text-warning">
+            تنبيه: الخادم لم يُرجع التجميع الشهري، الرسم يمثل الصفحة الحالية فقط ({{ chartTotal }} من {{ totalRows }})
+          </span>
+        </div>
       </v-card>
 
       <!-- Sessions Table -->
@@ -202,8 +210,25 @@
             </template>
             <template v-else>
               <tr v-if="safeLength(rows) === 0">
-                <td colspan="8" class="text-center py-12 text-gold opacity-50 font-weight-black">
-                  لا توجد جلسات مجدولة ضمن المعايير المختارة
+                <td colspan="8" class="text-center py-12">
+                  <template v-if="outOfRange">
+                    <div class="text-warning font-weight-black mb-3">
+                      الصفحة {{ page }} خارج نطاق النتائج — الصفحات المتاحة {{ totalPages }} (إجمالي
+                      {{ totalRows }} جلسة)
+                    </div>
+                    <v-btn
+                      size="small"
+                      color="accent"
+                      variant="flat"
+                      class="font-weight-black text-ebony"
+                      @click="goToPage(1)"
+                    >
+                      الانتقال إلى الصفحة الأولى
+                    </v-btn>
+                  </template>
+                  <span v-else class="text-gold opacity-50 font-weight-black">
+                    لا توجد جلسات مجدولة ضمن المعايير المختارة
+                  </span>
                 </td>
               </tr>
               <tr v-for="r in safeArray(rows)" :key="(r as any).id" class="premium-hover-row">
@@ -284,7 +309,7 @@
       <!-- Pagination -->
       <div class="d-flex justify-space-between align-center px-4 report-pagination">
         <div class="text-caption text-gold opacity-40 font-weight-black">
-          الصفحة {{ page }} من إجمالي {{ totalRows }} جلسة
+          الصفحة {{ page }} من {{ totalPages }} — إجمالي {{ totalRows }} جلسة
         </div>
         <div class="d-flex align-center gap-2">
           <v-btn
@@ -320,7 +345,7 @@
       report-title="تقرير الجلسات المنعقدة"
       default-filename="تقرير_الجلسات"
       report-type="sessions"
-      :rows-data="rows"
+      :rows-data="exportRows"
       :export-params="{
         caseId: caseId || undefined,
         from: from || undefined,
@@ -332,7 +357,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import SimpleBarChart from '../components/SimpleBarChart.vue'
 import { safeArray, safeLength } from '../utils/safe'
 import PrintReportFrame from '../components/common/PrintReportFrame.vue'
@@ -352,6 +378,9 @@ const page = ref(1)
 const pageSize = 50
 const totalRows = ref(0)
 const totalPages = ref(1)
+const outOfRange = ref(false)
+const monthly = ref<{ month: string; count: number }[] | null>(null)
+const exportRows = ref<any[]>([])
 const cases = ref<{ title: string; value: string }[]>([])
 
 const arabicOrdinal = (n: number | undefined) => {
@@ -372,26 +401,56 @@ const arabicOrdinal = (n: number | undefined) => {
   return map[v] || `رقم ${v}`
 }
 
+const filterParams = () => ({
+  from: from.value || undefined,
+  to: to.value || undefined,
+  q: q.value || undefined,
+  caseId: caseId.value || undefined
+})
+
+let requestSeq = 0
+
 const load = async (): Promise<void> => {
+  const seq = ++requestSeq
   loading.value = true
   error.value = ''
   try {
     const res = await (window as any).api.reports.getSessionsReport({
-      from: from.value || undefined,
-      to: to.value || undefined,
-      q: q.value || undefined,
-      caseId: caseId.value || undefined,
+      ...filterParams(),
       page: page.value,
       pageSize
     })
+    if (seq !== requestSeq) return // a newer request superseded this one
     rows.value = safeArray(res.rows)
-    totalRows.value = res.pageInfo?.totalRows || 0
-    totalPages.value = Math.max(1, Math.ceil(totalRows.value / pageSize))
+    totalRows.value = Number(res.pageInfo?.totalRows || 0)
+    totalPages.value =
+      Number(res.pageInfo?.totalPages) || Math.max(1, Math.ceil(totalRows.value / pageSize))
+    outOfRange.value =
+      Boolean(res.pageInfo?.outOfRange) ||
+      (totalRows.value > 0 && rows.value.length === 0 && page.value > totalPages.value)
+    monthly.value = Array.isArray(res.monthly)
+      ? res.monthly.map((m: any) => ({ month: String(m.month), count: Number(m.count) || 0 }))
+      : null
   } catch (e: unknown) {
-    error.value = (e as Error)?.message || 'فشل تحميل تقرير الجلسات'
+    if (seq === requestSeq) error.value = (e as Error)?.message || 'فشل تحميل تقرير الجلسات'
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
+}
+
+const fetchAllRows = async (): Promise<any[]> => {
+  const res = await (window as any).api.reports.getSessionsReport({ ...filterParams(), all: true })
+  return safeArray(res.rows)
+}
+
+const openExportDialog = async (): Promise<void> => {
+  try {
+    exportRows.value = await fetchAllRows() // export every filtered session, not just the page
+  } catch (e: unknown) {
+    exportRows.value = rows.value
+    error.value = (e as Error)?.message || 'تعذر جلب كامل الجلسات للتصدير'
+  }
+  showExportDialog.value = true
 }
 
 const printPage = () => {
@@ -399,9 +458,9 @@ const printPage = () => {
 }
 
 const exportCsv = async (): Promise<void> => {
-  if (safeLength(rows.value) === 0) return
+  if (totalRows.value === 0) return
   try {
-    await (window as any).api.reports.exportCsv('sessions-report.csv', rows.value)
+    await (window as any).api.reports.exportCsv('sessions-report.csv', await fetchAllRows())
   } catch (e: unknown) {
     error.value = (e as Error)?.message || 'فشل تصدير ملف CSV'
   }
@@ -423,19 +482,27 @@ const exportPdf = async (): Promise<void> => {
   }
 }
 
+const goToPage = (n: number) => {
+  page.value = Math.max(1, n)
+  load()
+}
+
 const prevPage = () => {
   if (page.value <= 1) return
-  page.value -= 1
-  load()
+  goToPage(Math.min(page.value - 1, totalPages.value))
 }
 
 const nextPage = () => {
   if (page.value >= totalPages.value) return
-  page.value += 1
-  load()
+  goToPage(page.value + 1)
 }
 
-const chartData = () => {
+// Chart reflects the FULL filtered result set (server-side monthly aggregation), not the current page.
+const chartFromServer = computed(() => Array.isArray(monthly.value))
+const chartData = computed(() => {
+  if (monthly.value) {
+    return monthly.value.map((m) => ({ label: m.month, value: m.count, color: '#D4AF37' }))
+  }
   const counts: Record<string, number> = {}
   safeArray(rows.value).forEach((r: any) => {
     const date = String(r.date || '')
@@ -444,12 +511,19 @@ const chartData = () => {
   })
   return Object.keys(counts)
     .sort()
-    .map((k) => ({
-      label: k,
-      value: counts[k],
-      color: '#D4AF37'
-    }))
-}
+    .map((k) => ({ label: k, value: counts[k], color: '#D4AF37' }))
+})
+const chartTotal = computed(() => chartData.value.reduce((s, d) => s + d.value, 0))
+
+// Any filter change resets to page 1 and reloads (debounced for text inputs).
+let ready = false
+let filterTimer: ReturnType<typeof setTimeout> | null = null
+watch([caseId, from, to, q], () => {
+  page.value = 1
+  if (!ready) return
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = setTimeout(() => load(), 350)
+})
 
 const getStatusColor = (status: string | undefined): string => {
   if (!status) return 'grey'
@@ -481,9 +555,16 @@ const loadCases = async (): Promise<void> => {
   }
 }
 
-onMounted(() => {
+const route = useRoute()
+
+onMounted(async () => {
   loadCases()
-  load()
+  if (route?.query?.caseId) {
+    caseId.value = String(route.query.caseId)
+  }
+  page.value = 1
+  await load()
+  ready = true
 })
 </script>
 

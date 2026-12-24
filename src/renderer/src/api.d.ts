@@ -137,6 +137,9 @@ declare global {
           status?: string
           priority?: string
           responsible_user_id?: string
+          stage?: string
+          sortBy?: string
+          sortDir?: 'asc' | 'desc'
         }) => Promise<Case[]>
         getById: (id: string) => Promise<Case>
         getByClientId: (clientId: string) => Promise<Case[]>
@@ -652,6 +655,7 @@ declare global {
         getDocumentsReport: (params: any) => Promise<any>
         getOperationsSummary: () => Promise<any>
         getUsersPermissionsReport: () => Promise<any>
+        exportAttendanceLetterDocx: (payload: any) => Promise<{ saved: boolean; path?: string }>
         exportPdf: (payload: {
           type: string
           params: any

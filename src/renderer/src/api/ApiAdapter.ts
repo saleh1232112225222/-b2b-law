@@ -2088,6 +2088,31 @@ const api = {
       mode === 'desktop'
         ? window.ipcRenderer?.invoke('reports:getSessionsReport', params)
         : cloudRequest({ method: 'GET', url: '/reports/sessions', params }),
+    exportAttendanceLetterDocx: async (payload: any) => {
+      if (mode === 'desktop') {
+        return window.ipcRenderer?.invoke('reports:exportAttendanceLetterDocx', payload)
+      }
+      const blob = await cloudRequest<Blob>({
+        method: 'POST',
+        url: '/reports/attendance-letter/docx',
+        data: payload,
+        responseType: 'blob'
+      })
+      const safeName = String(payload?.defendantName || payload?.caseNumber || 'قضية')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .trim()
+        .slice(0, 60)
+      const filename = `خطاب_مشهد_حضور_جلسات_${safeName}.docx`
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      return { saved: true, path: filename }
+    },
     getFinancialSummary: (params: any) =>
       mode === 'desktop'
         ? window.ipcRenderer?.invoke('reports:getFinancialSummary', params)

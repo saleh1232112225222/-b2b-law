@@ -17,14 +17,34 @@
     @update:options="$emit('updateOptions', $event)"
   >
     <template #[`item.case_number`]="{ item }">
-      <v-btn
-        variant="text"
-        color="accent"
-        class="px-0 font-weight-black text-body-2"
-        :to="'/cases/' + item.id"
-      >
-        {{ item.case_number }}
-      </v-btn>
+      <div class="d-flex flex-column align-start ga-1 py-1">
+        <v-btn
+          variant="text"
+          color="accent"
+          class="px-0 font-weight-black text-body-2"
+          density="compact"
+          style="min-width: 0; height: auto"
+          :to="'/cases/' + item.id"
+        >
+          {{ item.case_number }}
+        </v-btn>
+        <v-btn
+          v-if="item.najiz_url && String(item.najiz_url).trim()"
+          size="x-small"
+          variant="flat"
+          class="font-weight-bold rounded-pill px-2 d-flex align-center shadow-sm"
+          style="
+            height: 24px;
+            background: linear-gradient(135deg, #059669 0%, #047857 100%) !important;
+            color: #ffffff !important;
+          "
+          title="فتح ملف القضية في منصة ناجز (صفحة جديدة)"
+          @click.stop="openNajiz(item.najiz_url)"
+        >
+          <LucideIcon name="external-link" :size="11" class="me-1" />
+          <span>رابط ناجز</span>
+        </v-btn>
+      </div>
     </template>
     <template #[`item.client_name`]="{ item }">
       <div class="d-flex flex-column">
@@ -181,8 +201,30 @@ const props = defineProps<{
 const emit = defineEmits<{
   edit: [item: any]
   delete: [item: any]
-  updateOptions: [options: { page: number; itemsPerPage: number }]
+  updateOptions: [
+    options: {
+      page: number
+      itemsPerPage: number
+      sortBy?: Array<{ key: string; order?: 'asc' | 'desc' | boolean }>
+    }
+  ]
 }>()
+
+const openNajiz = (url: string | undefined): void => {
+  const clean = String(url || '').trim()
+  if (!clean) return
+  const normalizedUrl = /^https?:\/\//i.test(clean) ? clean : `https://${clean}`
+  const api = (window as any).api
+  if (api?.cases?.openNajizUrl) {
+    try {
+      api.cases.openNajizUrl(normalizedUrl)
+      return
+    } catch {
+      // fallback to browser tab
+    }
+  }
+  window.open(normalizedUrl, '_blank', 'noopener,noreferrer')
+}
 
 const localPageSize = ref(props.pageSize)
 watch(
