@@ -5,9 +5,15 @@ import { defineComponent, h } from 'vue'
 
 if (typeof (globalThis as any).ResizeObserver === 'undefined') {
   ;(globalThis as any).ResizeObserver = class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
+    observe(): void {
+      /* noop */
+    }
+    unobserve(): void {
+      /* noop */
+    }
+    disconnect(): void {
+      /* noop */
+    }
   }
 }
 
