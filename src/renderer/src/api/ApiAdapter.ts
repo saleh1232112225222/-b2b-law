@@ -1391,8 +1391,96 @@ const api = {
     chooseRoot: () => {
       throw new Error('Not available in cloud mode')
     },
-    createCaseFolder: (_payload: any) => {
-      throw new Error('Not available in cloud mode')
+    createCaseFolder: (payload: any) =>
+      mode === 'desktop'
+        ? window.ipcRenderer?.invoke('cases:createCaseFolder', payload)
+        : cloudRequest({ method: 'POST', url: '/session-minutes/case-folder', data: payload }),
+    sessionMinutes: {
+      listByCase: (caseId: string) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('sessionMinutes:listByCase', caseId)
+          : cloudRequest({ method: 'GET', url: `/session-minutes/by-case/${caseId}` }),
+      create: (payload: any) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('sessionMinutes:create', payload)
+          : cloudRequest({ method: 'POST', url: '/session-minutes', data: payload }),
+      update: (payload: any) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('sessionMinutes:update', payload)
+          : cloudRequest({
+              method: 'PUT',
+              url: `/session-minutes/${payload?.minuteId}`,
+              data: payload
+            }),
+      readPdfBase64: (minuteIdOrPath: string) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('sessionMinutes:readPdfBase64', minuteIdOrPath)
+          : cloudRequest({ method: 'GET', url: `/session-minutes/${minuteIdOrPath}/pdf` }),
+      issueImmediately: (payload: any) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('sessionMinutes:issueImmediately', payload)
+          : cloudRequest({
+              method: 'POST',
+              url: '/session-minutes/issue-immediately',
+              data: payload
+            }),
+      close: (payload: { minuteId: string; caseId?: string; sessionOutcome: string }) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('sessionMinutes:close', payload)
+          : cloudRequest({
+              method: 'POST',
+              url: `/session-minutes/${payload.minuteId}/close`,
+              data: payload
+            })
+    },
+    requests: {
+      listByCase: (caseId: string, sortOrder: 'asc' | 'desc' = 'desc') =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('caseRequests:listByCase', { caseId, sortOrder })
+          : cloudRequest({
+              method: 'GET',
+              url: `/case-requests/by-case/${caseId}`,
+              params: { sortOrder }
+            }),
+      getSubmitters: (caseId: string) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('caseRequests:getSubmitters', caseId)
+          : cloudRequest({ method: 'GET', url: `/case-requests/submitters/${caseId}` }),
+      create: (payload: any) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('caseRequests:create', payload)
+          : cloudRequest({ method: 'POST', url: '/case-requests', data: payload }),
+      update: (payload: any) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('caseRequests:update', payload)
+          : cloudRequest({
+              method: 'PUT',
+              url: `/case-requests/${payload?.requestId}`,
+              data: payload
+            }),
+      delete: (payload: { requestId: string; caseId?: string }) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('caseRequests:delete', payload)
+          : cloudRequest({ method: 'DELETE', url: `/case-requests/${payload.requestId}` }),
+      readPdfBase64: (requestIdOrPath: string) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('caseRequests:readPdfBase64', requestIdOrPath)
+          : cloudRequest({ method: 'GET', url: `/case-requests/${requestIdOrPath}/pdf` })
+    },
+    judgmentPdf: {
+      read: (judgmentIdOrPath: string) =>
+        mode === 'desktop'
+          ? window.ipcRenderer?.invoke('judgments:readPdfBase64', judgmentIdOrPath)
+          : cloudRequest({ method: 'GET', url: `/session-minutes/judgment-pdf/${judgmentIdOrPath}` }),
+      save: (
+        judgmentId: string,
+        payload: { pdfBase64?: string | null; pdfFileName?: string | null; clearPdf?: boolean }
+      ) =>
+        cloudRequest({
+          method: 'PUT',
+          url: `/session-minutes/judgment-pdf/${judgmentId}`,
+          data: payload
+        })
     },
     openNajizUrl: (url: string) =>
       mode === 'desktop'

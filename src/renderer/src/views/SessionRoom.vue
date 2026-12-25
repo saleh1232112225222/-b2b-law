@@ -7,10 +7,12 @@
     <SessionRoomHeader
       :is-new-window="isNewWindow"
       :has-active-session="!!activeSession"
+      :issuing-minutes="issuingMinutes"
       @open-new-window="openInNewWindow"
       @go-back="goBack"
       @open-picker="pickerDialog = true"
       @open-client-report="openClientReportModal"
+      @issue-minutes="issueMinutesNow"
       @open-outcome="openOutcomeModal"
     />
 
@@ -1170,6 +1172,34 @@ onMounted(async () => {
     console.error('[SessionRoom] Error during onMounted:', err)
   }
 })
+const issuingMinutes = ref(false)
+const issueMinutesNow = async (): Promise<void> => {
+  if (!activeSession.value?.id) return
+  issuingMinutes.value = true
+  try {
+    const res = await (window as any).api.cases.sessionMinutes?.issueImmediately({
+      sessionId: String(activeSession.value.id),
+      caseId: String(caseItem.value?.id || activeSession.value.case_id || ''),
+      sessionDate: String(activeSession.value.date || '').slice(0, 10),
+      sessionOutcome: String(note.value || activeSession.value.result || '').trim()
+    })
+    snackbar.value = {
+      show: true,
+      text: res?.alreadyIssued
+        ? 'تم إصدار ضبط الجلسة مسبقاً دون تكرار'
+        : 'تم إصدار ضبط الجلسة فوراً بنجاح',
+      color: res?.alreadyIssued ? 'info' : 'success'
+    }
+  } catch (e: unknown) {
+    snackbar.value = {
+      show: true,
+      text: String((e as any)?.message || e || 'فشل إصدار الضبط'),
+      color: 'error'
+    }
+  } finally {
+    issuingMinutes.value = false
+  }
+}
 </script>
 
 <style scoped>

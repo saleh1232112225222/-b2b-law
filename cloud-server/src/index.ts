@@ -37,6 +37,8 @@ import { logger } from './utils/logger'
 import { healthCheck, query } from './db/connection'
 import { authRouter } from './routes/auth'
 import { debugRouter } from './routes/debug'
+import { sessionMinutesRouter } from './routes/sessionMinutes'
+import { caseRequestsRouter } from './routes/caseRequests'
 
 // Patch Express Router Layer to catch async errors
 try {
@@ -269,6 +271,8 @@ app.use('/api/users', usersRouter)
 app.use('/api/cases', casesRouter)
 app.use('/api/contracts', contractsRouter)
 app.use('/api/session-outcomes', sessionOutcomesRouter)
+app.use('/api/session-minutes', sessionMinutesRouter)
+app.use('/api/case-requests', caseRequestsRouter)
 app.use('/api/client-case-reports', clientCaseReportsRouter)
 app.use('/api/tasks', tasksRouter)
 app.use('/api/sessions', sessionsRouter)

@@ -46,6 +46,12 @@
           <v-tab value="sessions" class="font-weight-black"
             ><LucideIcon name="calendar-days" :size="18" class="me-2" /> الجلسات</v-tab
           >
+          <v-tab value="minutes" class="font-weight-black"
+            ><LucideIcon name="clipboard-list" :size="18" class="me-2" /> ضبط الجلسات</v-tab
+          >
+          <v-tab value="requests" class="font-weight-black"
+            ><LucideIcon name="file-text" :size="18" class="me-2" /> الطلبات والمذكرات</v-tab
+          >
           <v-tab value="judgments" class="font-weight-black"
             ><LucideIcon name="gavel" :size="18" class="me-2" /> الاحكام</v-tab
           >
@@ -78,11 +84,24 @@
               @add="openAddSession"
             />
           </v-window-item>
+          <v-window-item value="minutes">
+            <CaseSessionMinutesTab
+              :case-id="caseId"
+              :case-item="caseItem"
+              :sessions="linkedSessions"
+              @tasks-updated="refreshLinkedTasks"
+            />
+          </v-window-item>
+          <v-window-item value="requests">
+            <CaseRequestsTab :case-id="caseId" :case-item="caseItem" />
+          </v-window-item>
           <v-window-item value="judgments">
             <CaseJudgmentsTab
               :judgments="linkedJudgments"
+              :case-item="caseItem"
               @add="openAddJudgment"
               @amend="openJudgmentAmendment"
+              @refresh="refreshLinkedJudgments"
             />
           </v-window-item>
           <v-window-item value="tasks">
@@ -215,6 +234,8 @@ import CaseDocumentsTab from './case-details/CaseDocumentsTab.vue'
 import CaseMemorandaTab from './case-details/CaseMemorandaTab.vue'
 import CaseLegalServicesTab from './case-details/CaseLegalServicesTab.vue'
 import ClientCaseReportDialog from '../components/cases/ClientCaseReportDialog.vue'
+import CaseSessionMinutesTab from '../components/cases/CaseSessionMinutesTab.vue'
+import CaseRequestsTab from '../components/cases/CaseRequestsTab.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -300,6 +321,16 @@ const findNextCase = async (): Promise<void> => {
 
 const onSelectJourneyEvent = (event: any): void => {
   /* navigate to relevant tab */
+}
+const refreshLinkedTasks = async (): Promise<void> => {
+  try {
+    linkedTasks.value = (await window.api.tasks?.getByCaseId?.(caseId.value)) || []
+  } catch {}
+}
+const refreshLinkedJudgments = async (): Promise<void> => {
+  try {
+    linkedJudgments.value = (await window.api.judgments?.getByCaseId?.(caseId.value)) || []
+  } catch {}
 }
 const openAddSession = (): void => {
   router.push('/sessions?case_id=' + caseId.value)

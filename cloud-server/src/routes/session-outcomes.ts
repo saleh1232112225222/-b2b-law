@@ -114,6 +114,45 @@ sessionOutcomesRouter.post(
         [result, outcomeNotes, sessionId]
       )
 
+      // 3.2 Ensure a single PENDING session minute record exists (prevents duplicate minutes on issuance)
+      try {
+        const existingMin = await client.query(
+          `SELECT id FROM case_session_minutes WHERE company_id = $1 AND session_id = $2 LIMIT 1`,
+          [companyId, String(sessionId)]
+        )
+        if (existingMin.rows.length === 0) {
+          const sInfo = await client.query(
+            `SELECT date FROM sessions WHERE id = $1 LIMIT 1`,
+            [sessionId]
+          )
+          const sessDate = String(sInfo.rows[0]?.date || new Date().toISOString().slice(0, 10)).slice(
+            0,
+            10
+          )
+          const posRes = await client.query(
+            `SELECT COALESCE(MAX(session_number), 0) + 1 AS next_num
+             FROM case_session_minutes WHERE company_id = $1 AND case_id = $2`,
+            [companyId, String(caseId)]
+          )
+          const nextNum = Number(posRes.rows[0]?.next_num || 1)
+          const reqText = String(actionRequired || '').trim() || 'متابعة نتيجة الجلسة وفق المحضر'
+          await client.query(
+            `INSERT INTO case_session_minutes (
+              id, company_id, case_id, session_id, session_number, session_date,
+              required_actions, session_outcome, status
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PENDING')
+            ON CONFLICT DO NOTHING`,
+            [uuidv4(), companyId, String(caseId), String(sessionId), nextNum, sessDate, reqText, outcomeNotes || result]
+          )
+          await client.query(
+            `UPDATE sessions SET minutes_status = 'PENDING' WHERE id = $1`,
+            [sessionId]
+          )
+        }
+      } catch (minErr: any) {
+        console.warn('[SessionOutcomes] Pending minute link skipped:', minErr?.message)
+      }
+
       // 3.5 Handle Postponement (Next Session creation)
       let nextSessionId: string | null = null
       if (nextSession && nextSession.date) {

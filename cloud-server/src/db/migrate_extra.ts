@@ -2,6 +2,8 @@ import { query } from './connection'
 import fs from 'fs'
 import path from 'path'
 import { CANONICAL_CONTRACT_REGISTRY } from '../shared/canonicalContract'
+import { up as ensureCaseFolderAndSessionMinutesPg } from './migrations/caseFolderAndSessionMinutesMigration'
+import { up as ensureCaseRequestsPg } from './migrations/caseRequestsMigration'
 
 export async function runExtraMigrations() {
   console.log('[MIGRATE_EXTRA] Running extra migrations...')
@@ -990,6 +992,22 @@ async function ensureCanonicalUniqueConstraints() {
     console.log('[MIGRATE_EXTRA] backup_catalog table checked/ensured')
   } catch (err: any) {
     console.warn('[MIGRATE_EXTRA] backup_catalog check error:', err.message)
+  }
+
+  // 5. Ensure case_folders & case_session_minutes (Additive + Reversible)
+  try {
+    await ensureCaseFolderAndSessionMinutesPg(query)
+    console.log('[MIGRATE_EXTRA] case_folders & case_session_minutes ensured')
+  } catch (err: any) {
+    console.warn('[MIGRATE_EXTRA] case_folders/case_session_minutes check error:', err.message)
+  }
+
+  // 6. Ensure case_requests ("الطلبات والمذكرات" — Additive + Reversible)
+  try {
+    await ensureCaseRequestsPg(query)
+    console.log('[MIGRATE_EXTRA] case_requests ensured')
+  } catch (err: any) {
+    console.warn('[MIGRATE_EXTRA] case_requests check error:', err.message)
   }
 }
 
