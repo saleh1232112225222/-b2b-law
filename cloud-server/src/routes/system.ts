@@ -199,10 +199,13 @@ systemRouter.post(
         'legal_service_priorities',
         'legal_engagements',
         'cases',
+        'case_folders',
         'case_parties',
         'case_assignments',
         'sessions',
         'session_outcomes',
+        'case_session_minutes',
+        'case_requests',
         'case_actions',
         'tasks_v2',
         'tasks',
@@ -492,10 +495,13 @@ systemRouter.post(
         'legal_service_priorities',
         'legal_engagements',
         'cases',
+        'case_folders',
         'case_parties',
         'case_assignments',
         'sessions',
         'session_outcomes',
+        'case_session_minutes',
+        'case_requests',
         'case_actions',
         'tasks_v2',
         'tasks',
@@ -797,7 +803,46 @@ systemRouter.post(
               const tableCache = await getOrLoadIds(table)
               const exists = tableCache.has(String(sanitized[idIndex]))
 
-              if (exists) {
+              if (!exists && (table === 'case_folders' || table === 'case_session_minutes' || table === 'case_requests')) {
+                let existingSecondaryId: string | null = null
+                if (table === 'case_folders') {
+                  const cnIdx = keys.indexOf('case_number')
+                  if (cnIdx >= 0 && sanitized[cnIdx]) {
+                    const r = await client.query(
+                      `SELECT id FROM case_folders WHERE company_id = $1 AND case_number = $2 LIMIT 1`,
+                      [companyId, String(sanitized[cnIdx])]
+                    )
+                    existingSecondaryId = r.rows[0]?.id ? String(r.rows[0].id) : null
+                  }
+                } else if (table === 'case_session_minutes') {
+                  const cidIdx = keys.indexOf('case_id')
+                  const snIdx = keys.indexOf('session_number')
+                  if (cidIdx >= 0 && snIdx >= 0 && sanitized[cidIdx] && sanitized[snIdx] !== null) {
+                    const r = await client.query(
+                      `SELECT id FROM case_session_minutes WHERE company_id = $1 AND case_id = $2 AND session_number = $3 LIMIT 1`,
+                      [companyId, String(sanitized[cidIdx]), Number(sanitized[snIdx])]
+                    )
+                    existingSecondaryId = r.rows[0]?.id ? String(r.rows[0].id) : null
+                  }
+                } else if (table === 'case_requests') {
+                  const cidIdx = keys.indexOf('case_id')
+                  const rnIdx = keys.indexOf('request_number')
+                  if (cidIdx >= 0 && rnIdx >= 0 && sanitized[cidIdx] && sanitized[rnIdx]) {
+                    const r = await client.query(
+                      `SELECT id FROM case_requests WHERE company_id = $1 AND case_id = $2 AND request_number = $3 LIMIT 1`,
+                      [companyId, String(sanitized[cidIdx]), String(sanitized[rnIdx])]
+                    )
+                    existingSecondaryId = r.rows[0]?.id ? String(r.rows[0].id) : null
+                  }
+                }
+                if (existingSecondaryId) {
+                  sanitized[idIndex] = existingSecondaryId
+                  tableCache.add(existingSecondaryId)
+                }
+              }
+
+              const existsResolved = tableCache.has(String(sanitized[idIndex]))
+              if (existsResolved) {
                 const nonIdKeys = keys.filter((k) => k !== idField && k !== 'company_id')
                 if (nonIdKeys.length > 0) {
                   const setClauses = nonIdKeys.map((k, i) => `"${k}" = $${i + 1}`).join(', ')
