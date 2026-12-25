@@ -18,7 +18,10 @@ async function ensureSchemaOnce() {
 
 function sanitizeSegment(raw: unknown, fallback = ''): string {
   const s = String(raw || '')
-    .replace(/[<>:"/\\|?*\x00-\x1F]/g, ' ')
+    .split('')
+    .filter((ch) => ch.charCodeAt(0) >= 32)
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   return s || fallback
